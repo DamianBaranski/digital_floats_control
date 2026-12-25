@@ -175,7 +175,7 @@ void Application::spin() {
             mState.mErrorsDisplay.last_led_update = 0;
             mState.mErrorsDisplay.currentIdx = 0;
             mState.mErrorsDisplay.blinksRemaining = 0;
-            mState.mErrorsDisplay.state = BlinkState::On;
+            mState.mErrorsDisplay.state = BlinkState::Idle;
             mState.mErrorsDisplay.mode = DisplayMode::ERRORS;
         }
         // In test mode, show warnings and errors only

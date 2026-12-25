@@ -328,6 +328,35 @@ TEST_F(ApplicationTest, SettingsStorage)
     EXPECT_FALSE(app->mChannelsSettings.load());
 }
 
+TEST_F(ApplicationTest, TestButtonShowsErrorCodeOfFirstChannel)
+{
+    current().broken[0x5a] = true; // Sensor of channel 0
+    start();
+    run(300);
+    bsp.testSwitch->set(false);
+
+    // CURRENT_SENSOR_ERROR is the 5th error, ADC_COMMUNICATION_ERROR the 4th warning
+    int red = 0, yellow = 0;
+    uint32_t previous = Colors::BLACK;
+    for (int i = 0; i < 600; i++)
+    {
+        run(20);
+        uint32_t color = app->mLeds.getColor(0);
+        if (color != previous)
+        {
+            red += color == Colors::RED;
+            yellow += color == Colors::YELLOW;
+        }
+        previous = color;
+        if (yellow == 4)
+        {
+            break;
+        }
+    }
+    EXPECT_EQ(red, 5);
+    EXPECT_EQ(yellow, 4);
+}
+
 TEST_F(ApplicationTest, PowerVoltage)
 {
     start();
