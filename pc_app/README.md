@@ -19,6 +19,9 @@ python main.py
 ## Features
 
 - **Status**: device information, switches, system reset, remote control, firmware update and the history of movements
+  - LEDs on the panel are animated in the same way as on the device. The rudder LED shows channels with the rudder
+    setting, the left part is the lower channel. The device doesn't know which gear is connected to which channel, so
+    select it with the `LEDs...` button (stored in `~/.digital_floats_control.json`).
 - **Settings**: channel settings, loaded automatically after the connection
 - **Monitoring** and **Channel Error Status**: live data, refreshed about every 0.5s
 - **Logs**: messages sent by the device
@@ -39,6 +42,7 @@ pc_app/
 ├── src/core/
 │   ├── app.py                   # Main window, connection and periodic reading of data
 │   ├── firmware_update.py       # Firmware update procedure
+│   ├── led_model.py             # Colors of LEDs, the same logic as in the firmware
 │   ├── movement_tracker.py      # History of movements
 │   ├── datatypes/               # Data structures of the protocol
 │   └── protocol/                # Frames, requests and the serial port thread

@@ -4,6 +4,7 @@ import os
 import queue
 import struct
 import sys
+import tempfile
 import time
 import unittest
 import zlib
@@ -16,6 +17,9 @@ from core import firmware_update
 from core.datatypes.channel_settings import ChannelSettings
 from core.datatypes.error_status import ChannelError
 from core.datatypes.monitoring_data import MonitoringData
+from core.datatypes.error_status import ChannelWarning, ErrorStatus
+from core.datatypes.status_data import StatusData
+from core.led_model import (BLACK, BLUE, GREEN, ORANGE, RED, YELLOW, LedAssignment, LedModel)
 from core.movement_tracker import MovementTracker
 from core.protocol import requests
 from core.protocol.device_client import DeviceClient
@@ -92,6 +96,85 @@ class MovementTrackerTest(unittest.TestCase):
         self.assertIsNone(self.update('UP'))
         self.update('MOVING', warnings={'any'})
         self.assertEqual(self.update('DOWN').status, 'Warning')
+
+
+class LedModelTest(unittest.TestCase):
+    GEAR = 2
+    RUDDER = 0
+
+    def setUp(self):
+        self.leds = LedModel()
+        self.leds.rudder[:] = [True, True, False, False, False, False]
+        self.errors = ErrorStatus()
+        self.status()
+
+    def status(self, gear=False, rudder=False, test=False, uptime=0, now=0.0):
+        data = StatusData()
+        data.fromByteArray(struct.pack('<HHIB', 0, 0, uptime, gear | rudder << 1 | test << 2))
+        self.leds.update_status(data, now)
+
+    def blink(self, channel):
+        """Colors in the first and in the second half of the period."""
+        return self.leds.colors(0.1)[channel], self.leds.colors(0.3)[channel]
+
+    def test_end_positions(self):
+        for state, gear_switch, gear, rudder in (('UP', False, BLUE, GREEN), ('UP', True, BLUE, GREEN),
+                                                 ('DOWN', False, GREEN, BLUE), ('DOWN', True, GREEN, YELLOW)):
+            self.leds.update_state(self.GEAR, state)
+            self.leds.update_state(self.RUDDER, state)
+            self.status(gear=gear_switch)
+            self.assertEqual(self.blink(self.GEAR), (gear, gear))
+            self.assertEqual(self.blink(self.RUDDER), (rudder, rudder))
+
+    def test_moving_shows_the_target(self):
+        self.leds.update_state(self.GEAR, 'MOVING')
+        self.leds.update_state(self.RUDDER, 'MOVING')
+        self.assertEqual(self.blink(self.GEAR), (BLACK, BLUE))
+        self.assertEqual(self.blink(self.RUDDER), (BLACK, GREEN))
+        self.errors.set(self.GEAR, ChannelWarning.OVER_CURRENT_WARNING)
+        self.leds.update_errors(self.errors)
+        self.status(gear=True, rudder=True)
+        self.assertEqual(self.blink(self.GEAR), (ORANGE, GREEN))
+        self.assertEqual(self.blink(self.RUDDER), (BLACK, YELLOW))
+
+    def test_error_and_synchronization(self):
+        self.leds.update_state(self.GEAR, 'UP')
+        self.errors.set(self.GEAR, ChannelError.OVER_CURRENT_ERROR)
+        self.leds.update_errors(self.errors)
+        self.assertEqual(self.blink(self.GEAR), (RED, BLACK))
+        self.status(uptime=250)
+        self.assertEqual(self.blink(self.GEAR), (BLACK, RED))
+
+    def test_off_without_current_data(self):
+        self.leds.update_state(self.GEAR, 'UP')
+        self.assertEqual(self.leds.colors(1.0)[self.GEAR], BLUE)
+        self.assertEqual(self.leds.colors(3.0), [BLACK] * 6)
+
+    def test_test_button_shows_codes(self):
+        self.errors.set(0, ChannelError.ENDSTOP_SHORT_CIRCUIT)         # 2 red blinks
+        self.errors.set(3, ChannelWarning.MOVEMENT_TIMEOUT)            # 1 yellow blink
+        self.leds.update_errors(self.errors)
+        shown = []
+        for step in range(400):
+            now = step * 0.05
+            self.status(test=True, now=now)
+            colors = [(i, c) for i, c in enumerate(self.leds.colors(now)) if c]
+            if not shown or shown[-1] != colors:
+                shown.append(colors)
+        lit = [c[0] for c in shown if c]
+        self.assertEqual(lit[:6], [(0, RED), (0, RED), (3, YELLOW), (0, RED), (0, RED), (3, YELLOW)])
+
+    def test_assignment(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, 'config.json')
+            assignment = LedAssignment(path)
+            self.assertEqual(assignment.channels(self.leds.rudder),
+                             {'RUDDER': [0, 1], 'FL': [2], 'FR': [3], 'RL': [4], 'RR': [5]})
+            with self.assertRaises(ValueError):
+                assignment.select({'FL': 5, 'FR': 5})
+            assignment.select({'FL': 5, 'FR': 4, 'RL': None, 'RR': 2})
+            self.assertEqual(LedAssignment(path).channels(self.leds.rudder),
+                             {'RUDDER': [0, 1], 'FL': [5], 'FR': [4], 'RL': [], 'RR': [2]})
 
 
 class DeviceClientTest(unittest.TestCase):

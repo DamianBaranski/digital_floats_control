@@ -1,4 +1,5 @@
 from core.protocol.device_client import DeviceClient
+from core.led_model import LedAssignment, LedModel
 from core.movement_tracker import MovementTracker
 from core.protocol import requests
 from ui.widgets.base.serial_port_panel import SerialPortPanel
@@ -40,6 +41,9 @@ class DigitalFloatsApp(tk.Frame):
         self._poll_started = None  # Time when the current round of requests was started
         self._movements = MovementTracker(NO_CHANNELS)
         self._movement_history = []
+        self._led_model = LedModel()
+        self._led_assignment = LedAssignment()
+        self._settings_channel = 0  # Next channel to read the settings from
         self._error_status = None
         self.device_client = DeviceClient(dispatch=self._ui_queue.put)
         # Status data will be loaded on connection via SystemStatusPanel.update()
@@ -96,7 +100,8 @@ class DigitalFloatsApp(tk.Frame):
 
         # Tab factories for robust detach/reattach
         tab_factories = {
-            "Status": lambda parent: SystemStatusPanel(parent, self.device_client),
+            "Status": lambda parent: SystemStatusPanel(parent, self.device_client,
+                                                       self._led_model, self._led_assignment),
             "Settings": lambda parent: AppSettingsPanel(parent, self.device_client),
             "Monitoring": lambda parent: MonitoringPanel(parent, self.device_client),
             "Channel Error Status": lambda parent: ChannelErrorStatusPanel(parent, self.device_client),
@@ -199,6 +204,7 @@ class DigitalFloatsApp(tk.Frame):
         self._firmware_info = None
         self._error_status = None
         self._movements.reset()
+        self._led_model.clear()
         self.ui_port.setStatus(connected)
         self.tabs["Status"].setConnected(connected)
         if connected:
@@ -232,16 +238,28 @@ class DigitalFloatsApp(tk.Frame):
         for channel in range(NO_CHANNELS):
             command(requests.MonitoringDataRequest(channel), self._on_monitoring_data, POLL_TIMEOUT_S)
 
+        # Colors of LEDs depend on the rudder setting. After the first reading only one channel
+        # is read at once, it is enough to notice a change.
+        self._settings_channel = (self._settings_channel + 1) % NO_CHANNELS
+        for channel in range(NO_CHANNELS):
+            if self._led_model.rudder[channel] is None or channel == self._settings_channel:
+                command(requests.GetChannelSettingsRequest(channel), self._on_settings, POLL_TIMEOUT_S)
+
+    def _on_settings(self, settings):
+        self._led_model.rudder[settings.getChannel()] = settings.getRudder()
+
     def _on_firmware_info(self, info):
         self._firmware_info = info
         self.tabs["Status"].updateFirmwareInfo(info)
 
     def _on_status(self, status):
+        self._led_model.update_status(status)
         self.tabs["Status"].updateStatusData(status)
         self.tabs["Monitoring"].updateStatusData(status)
 
     def _on_error_status(self, error_status):
         self._error_status = error_status
+        self._led_model.update_errors(error_status)
         self.tabs["Channel Error Status"].updateErrorStatus(error_status)
 
     def _on_monitoring_data(self, data):
@@ -249,6 +267,7 @@ class DigitalFloatsApp(tk.Frame):
         channel = data.get('channel')
         if channel is None or channel >= NO_CHANNELS:
             return
+        self._led_model.update_state(channel, data.get('state'))
         errors = self._error_status.values["errors"][channel] if self._error_status else ()
         warnings = self._error_status.values["warnings"][channel] if self._error_status else ()
         movement = self._movements.update(channel, data.get('state'), errors, warnings)
@@ -262,6 +281,7 @@ class DigitalFloatsApp(tk.Frame):
         if self.device_client.busy:
             # The version changes, read it again after the update
             self._firmware_info = None
+            self._led_model.clear()
             text, color = "Firmware update in progress", TEXT_COLOR
         elif not self._connected:
             text, color = "Disconnected" + (f" ({self._port})" if self._port else ""), TEXT_COLOR

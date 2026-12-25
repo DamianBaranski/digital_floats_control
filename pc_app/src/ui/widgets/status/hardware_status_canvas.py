@@ -65,13 +65,8 @@ class HardwareStatusCanvas(tk.Canvas):
         self.indicator_imgs = {}
         self.positions = {}
         self.scales = {}
-        self.animated_bg_color = {
-            "RR": (0, 0, 0, 255),
-            "RL": (0, 0, 0, 255),
-            "FL": (0, 0, 0, 255),
-            "FR": (0, 0, 0, 255),
-            "RUDDER": (0, 0, 0, 255),
-        }
+        self.led_colors = {}  # Key: colors of LEDs from left to right
+        self._resized = {}    # Scaled indicator images, resizing is slow
         resources_dir = os.path.dirname(layout_json_path)
         for key, info in indicators.items():
             pos = tuple(info["position"])
@@ -224,6 +219,13 @@ class HardwareStatusCanvas(tk.Canvas):
         
         print("Positions and scales saved successfully!")
 
+    def _resize(self, img, scale):
+        size = (max(1, int(img.width * scale)), max(1, int(img.height * scale)))
+        cached = self._resized.get(id(img))
+        if cached is None or cached.size != size:
+            cached = self._resized[id(img)] = img.resize(size, Image.LANCZOS)
+        return cached
+
     def draw_panel(self, center_x=None, center_y=None):
         base = self.panel_img.copy()
         # Draw grid in edit mode
@@ -245,23 +247,24 @@ class HardwareStatusCanvas(tk.Canvas):
                 # Rocker: always draw, use up or down image based on state
                 img = self.indicator_imgs[key]["up"] if state else self.indicator_imgs[key]["down"]
                 if img:
-                    w, h = int(img.width * scale), int(img.height * scale)
-                    img_resized = img.resize((w, h), Image.LANCZOS)
+                    img_resized = self._resize(img, scale)
                     base.alpha_composite(img_resized, (x, y))
             elif key in ("RR", "RL", "FL", "FR", "RUDDER") and self.indicator_imgs[key]:
                 # Composite over animated background color
                 img = self.indicator_imgs[key]
-                w, h = int(img.width * scale), int(img.height * scale)
-                img_resized = img.resize((w, h), Image.LANCZOS)
+                img_resized = self._resize(img, scale)
                 # Create a background of the current color
-                bg_color = self.animated_bg_color[key]
-                bg = Image.new("RGBA", (w, h), bg_color)
+                w, h = img_resized.size
+                bg = Image.new("RGBA", (w, h), (0, 0, 0, 255))
+                leds = self.led_colors.get(key, (0,))
+                for i, color in enumerate(leds):
+                    rgb = ((color >> 16) & 0xFF, (color >> 8) & 0xFF, color & 0xFF, 255)
+                    bg.paste(rgb, (w * i // len(leds), 0, w * (i + 1) // len(leds), h))
                 bg.alpha_composite(img_resized, (0, 0))
                 base.alpha_composite(bg, (x, y))
             elif state and self.indicator_imgs[key]:
                 img = self.indicator_imgs[key]
-                w, h = int(img.width * scale), int(img.height * scale)
-                img_resized = img.resize((w, h), Image.LANCZOS)
+                img_resized = self._resize(img, scale)
                 base.alpha_composite(img_resized, (x, y))
         self.composited_img = base
         self.tk_img = ImageTk.PhotoImage(self.composited_img)
@@ -275,7 +278,7 @@ class HardwareStatusCanvas(tk.Canvas):
             self.itemconfig(self.image_id, image=self.tk_img)
 
     def set_indicator(self, key, state=True):
-        if key in self.indicator_state:
+        if key in self.indicator_state and self.indicator_state[key] != state:
             self.indicator_state[key] = state
             self.draw_panel()
 
@@ -334,22 +337,16 @@ class HardwareStatusCanvas(tk.Canvas):
                 self.unbind("<Button-4>")
                 self.unbind("<Button-5>")
                 
-    def set_led_color(self, key, color_uint32):
+    def set_led_colors(self, colors):
         """
         Args:
-            key (str): The indicator key (e.g., 'RR', 'RL', 'FL', 'FR', 'RUDDER').
+            colors (dict): Colors (0xRRGGBB) for indicator keys (e.g., 'RR', 'RL', 'FL', 'FR', 'RUDDER').
+                An indicator with more LEDs is divided into equal parts.
         """
-        
-        if key not in self.animated_bg_color:
-            print(f"Warning: Unknown indicator key '{key}' for background color.")
-            return
-
-        b = (color_uint32 >> 16) & 0xFF
-        g = (color_uint32 >> 8) & 0xFF
-        r = color_uint32 & 0xFF
- 
-        self.animated_bg_color[key] = (r, g, b, 0xFF)
-        self.draw_panel()
+        colors = {key: tuple(value) or (0,) for key, value in colors.items()}
+        if colors != self.led_colors:
+            self.led_colors = colors
+            self.draw_panel()
 
 def main():
     root = tk.Tk()
