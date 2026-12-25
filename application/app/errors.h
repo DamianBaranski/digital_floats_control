@@ -8,10 +8,12 @@ enum class ChannelError {
     RELAY_COMMUNICATION_ERROR, /**< Error communicating with relay module */
     ENDSTOP_SHORT_CIRCUIT,     /**< Short circuit detected on endstop */
     OVER_CURRENT_ERROR,        /**< Current exceeds maximum limit */
+    MOVEMENT_TIMEOUT_ERROR,    /**< Limit switch not reached in time, motor stopped */
+    CURRENT_SENSOR_ERROR,      /**< No valid current reading, motor stopped as over current can't be detected */
 };
 
 enum class ChannelWarning {
-    MOVEMENT_TIMEOUT,        /**< Movement operation took too long */
+    MOVEMENT_TIMEOUT,        /**< Not used anymore, reported as MOVEMENT_TIMEOUT_ERROR. Kept for the protocol bit order */
     OVER_CURRENT_WARNING,    /**< Current exceeds warning threshold but not critical */
     UNDER_CURRENT_WARNING,   /**< Current below warning threshold but not critical */
     ADC_COMMUNICATION_ERROR, /**< Error communicating with ADC sensor */

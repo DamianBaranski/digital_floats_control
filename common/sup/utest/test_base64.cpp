@@ -73,4 +73,7 @@ TEST(Base64Test, DecodeInvalidInput) {
     unsigned char output[3];
     size_t out_len;
     EXPECT_FALSE(Base64::decode(invalid_input, output, &out_len));
+    EXPECT_FALSE(Base64::decode("", output, &out_len));
+    EXPECT_FALSE(Base64::decode("T=Fu", output, &out_len));
+    EXPECT_FALSE(Base64::decode("TW=u", output, &out_len));
 }

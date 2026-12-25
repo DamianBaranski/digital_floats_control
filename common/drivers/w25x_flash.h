@@ -57,55 +57,29 @@ private:
 
 template<typename T>
 bool W25xFlash::transmit(const T &data) {
- if(!mSpi.start()) {
+    if(!mSpi.start()) {
         return false;
     }
     mCsPin.reset();
-    if(!mSpi.transmit(reinterpret_cast<const uint8_t*>(&data), sizeof(data))){
-        return false;
-    }
+    bool result = mSpi.transmit(reinterpret_cast<const uint8_t*>(&data), sizeof(data));
     mCsPin.set();
-    if(!mSpi.stop()){
-        return false;
-    }
-    return true;
+    return mSpi.stop() && result;
 }
 
 template<typename T_tx, typename T_rx>
 bool W25xFlash::transmitReceive(const T_tx &tx_data, T_rx &rx_data) {
- if(!mSpi.start()) {
-        return false;
-    }
-    mCsPin.reset();
-    if(!mSpi.transmit(reinterpret_cast<const uint8_t*>(&tx_data), sizeof(tx_data))){
-        return false;
-    }
-    if(!mSpi.receive(reinterpret_cast<uint8_t*>(&rx_data), sizeof(rx_data))){
-        return false;
-    }
-    mCsPin.set();
-    if(!mSpi.stop()){
-        return false;
-    }
-    return true;
+    return transmitReceive(tx_data, reinterpret_cast<uint8_t*>(&rx_data), sizeof(rx_data));
 }
 
 template<typename T_tx>
 bool W25xFlash::transmitReceive(const T_tx &tx_data, uint8_t *rx_data, size_t len) {
- if(!mSpi.start()) {
+    if(!mSpi.start()) {
         return false;
     }
     mCsPin.reset();
-    if(!mSpi.transmit(reinterpret_cast<const uint8_t*>(&tx_data), sizeof(tx_data))){
-        return false;
-    }
-    if(!mSpi.receive(rx_data, len)){
-        return false;
-    }
+    bool result = mSpi.transmit(reinterpret_cast<const uint8_t*>(&tx_data), sizeof(tx_data));
+    result = result && mSpi.receive(rx_data, len);
     mCsPin.set();
-    if(!mSpi.stop()){
-        return false;
-    }
-    return true;
+    return mSpi.stop() && result;
 }
 #endif

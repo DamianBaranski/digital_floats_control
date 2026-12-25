@@ -106,6 +106,9 @@ bool UARTCommunication::updateChannelSettings(const uint8_t &in, uint8_t &out, s
     mState.mChannelSettings[data.channel_id].rudder = data.rudder;
     mState.mChannelSettings[data.channel_id].timeout = data.timeout;
     mState.mActionRequest.mSaveSettings = true;
+    mState.mActionRequest.mApplySettings = true;
+    mState.mActionRequest.mSettingsTime = mState.mSystem.mUptime;
+    outlen = 0;
     return true;
 }
 

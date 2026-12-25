@@ -1,6 +1,9 @@
 #include "i2c_master.h"
 #include "cassert"
 
+/// The longest transfer takes below 1ms. Keep it short, the control loop is blocked while waiting.
+static constexpr uint32_t cTimeoutMs = 10;
+
 I2cMaster::I2cMaster(I2C_TypeDef *instance)
 {
     if (instance == I2C1)
@@ -56,13 +59,16 @@ bool I2cMaster::isDeviceReady(uint8_t addr) const
 
 bool I2cMaster::write(uint8_t addr, const uint8_t *data, uint8_t len) {
     HAL_StatusTypeDef result;
-    result = HAL_I2C_Master_Transmit(&mI2cHandler, addr<<1, const_cast<uint8_t*>(data), len, 100);
+    result = HAL_I2C_Master_Transmit(&mI2cHandler, addr<<1, const_cast<uint8_t*>(data), len, cTimeoutMs);
+    if(result != HAL_OK) {
+        reinit();
+    }
     return result == HAL_OK;
 }
 
 bool I2cMaster::read(uint8_t addr, uint8_t *data, uint8_t len) {
     HAL_StatusTypeDef result;
-    result = HAL_I2C_Master_Receive(&mI2cHandler, addr<<1, data, len, 100);
+    result = HAL_I2C_Master_Receive(&mI2cHandler, addr<<1, data, len, cTimeoutMs);
     if(result != HAL_OK) {
         reinit();
     }
@@ -71,13 +77,19 @@ bool I2cMaster::read(uint8_t addr, uint8_t *data, uint8_t len) {
 
 bool I2cMaster::writeRegister(uint8_t addr, uint8_t reg, const uint8_t *data, uint8_t len) {
     HAL_StatusTypeDef result;
-    result = HAL_I2C_Mem_Write(&mI2cHandler, addr<<1, reg, I2C_MEMADD_SIZE_8BIT, const_cast<uint8_t*>(data), len, 100);
+    result = HAL_I2C_Mem_Write(&mI2cHandler, addr<<1, reg, I2C_MEMADD_SIZE_8BIT, const_cast<uint8_t*>(data), len, cTimeoutMs);
+    if(result != HAL_OK) {
+        reinit();
+    }
     return result == HAL_OK;
 }
 
 bool I2cMaster::readRegister(uint8_t addr, uint8_t reg, uint8_t *data, uint8_t len) {
     HAL_StatusTypeDef result;
-    result = HAL_I2C_Mem_Read(&mI2cHandler, addr<<1, reg, I2C_MEMADD_SIZE_8BIT, data, len, 100);
+    result = HAL_I2C_Mem_Read(&mI2cHandler, addr<<1, reg, I2C_MEMADD_SIZE_8BIT, data, len, cTimeoutMs);
+    if(result != HAL_OK) {
+        reinit();
+    }
     return result == HAL_OK;
 }
 

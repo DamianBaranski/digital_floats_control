@@ -2,7 +2,7 @@
 function(add_unit_test)
     set(options)
     set(oneValueArgs TARGET_NAME)
-    set(multiValueArgs SOURCES MOCKS)
+    set(multiValueArgs SOURCES MOCKS INCLUDES)
     cmake_parse_arguments(TEST "${options}" "${oneValueArgs}" "${multiValueArgs}" ${ARGN})
 
     set(ABSOLUTE_SOURCES "")
@@ -16,10 +16,15 @@ function(add_unit_test)
         list(APPEND MOCK_INCLUDES "-include${ABSOLUTE_MOCK_PATH}")
     endforeach()
 
+    foreach(INCLUDE_DIR ${TEST_INCLUDES})
+        get_filename_component(ABSOLUTE_INCLUDE_PATH "${CMAKE_CURRENT_LIST_DIR}/${INCLUDE_DIR}" ABSOLUTE)
+        list(APPEND INCLUDE_FLAGS "-I${ABSOLUTE_INCLUDE_PATH}")
+    endforeach()
+
     set(UTEST_FLAGS -lpthread -lgtest -lgtest_main -lgmock -lgmock_main -fprofile-arcs -ftest-coverage)
 
     add_custom_target(${TEST_TARGET_NAME}_build
-        COMMAND g++ ${ABSOLUTE_SOURCES} ${MOCK_INCLUDES} -o ${CMAKE_BINARY_DIR}/${TEST_TARGET_NAME} ${UTEST_FLAGS}
+        COMMAND g++ ${ABSOLUTE_SOURCES} ${MOCK_INCLUDES} ${INCLUDE_FLAGS} -o ${CMAKE_BINARY_DIR}/${TEST_TARGET_NAME} ${UTEST_FLAGS}
         WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
         COMMENT "Building ${TEST_TARGET_NAME}"
         VERBATIM

@@ -57,6 +57,25 @@ void Bsp::reset()
   NVIC_SystemReset();
 }
 
+void Bsp::startWatchdog()
+{
+  // 3s nominal, 2s in the worst case (LSI 30-60kHz). It has to be longer than the
+  // slowest blocking operation, which is saving the settings to the external flash.
+  __HAL_DBGMCU_FREEZE_IWDG();
+  IWDG->KR = 0xCCCC;  // Start, enables the LSI too
+  IWDG->KR = 0x5555;  // Unlock PR and RLR
+  IWDG->PR = 4;       // LSI / 64
+  IWDG->RLR = 1875;
+  while (IWDG->SR != 0) {
+  }
+  feedWatchdog();
+}
+
+void Bsp::feedWatchdog()
+{
+  IWDG->KR = 0xAAAA;
+}
+
 void Bsp::initClock()
 {
 	RCC_OscInitTypeDef RCC_OscInitStruct = {0};
@@ -87,7 +106,7 @@ void Bsp::initClock()
   */
   RCC_PeriphCLKInitTypeDef adc_clk;
   adc_clk.PeriphClockSelection = RCC_PERIPHCLK_ADC;
-  adc_clk.AdcClockSelection = RCC_ADCPCLK2_DIV2;
+  adc_clk.AdcClockSelection = RCC_ADCPCLK2_DIV6; // 10.7MHz, the maximum is 14MHz
   HAL_RCCEx_PeriphCLKConfig(&adc_clk);
 }
 
@@ -101,6 +120,12 @@ uint32_t getTime() {
 
 extern "C" {
 extern "C" void defaultHandler(const char *irqName) {
+    (void) irqName;
+    // Stay here only when a debugger is attached. Otherwise reset the device,
+    // the bootloader switches off the relays right after the start.
+    if (!(CoreDebug->DHCSR & CoreDebug_DHCSR_C_DEBUGEN_Msk)) {
+        NVIC_SystemReset();
+    }
     while (true)
         ;
 }

@@ -73,15 +73,15 @@ def list_releases():
     """
     List all releases in the repository.
     
-    :return: List of releases sorted by creation date (oldest to newest).
+    :return: List of releases sorted by creation date (newest to oldest).
     """
     list_releases_url = f'https://api.github.com/repos/{REPO_OWNER}/{REPO_NAME}/releases'
     response = requests.get(list_releases_url, headers=headers)
     
     if response.status_code == 200:
         releases = response.json()
-        # Sort releases by creation date (oldest first)
-        sorted_releases = sorted(releases, key=lambda x: x['created_at'])
+        # Sort releases by creation date (newest first)
+        sorted_releases = sorted(releases, key=lambda x: x['created_at'], reverse=True)
         return sorted_releases
     else:
         print(f'Failed to list releases. Response: {response.status_code}, {response.text}')
@@ -127,18 +127,18 @@ def main():
     RELEASE_NAME = 'Release ' + TAG_NAME
     RELEASE_BODY = ''
     
-    # Step 1: Remove old releases, keep only the last 3
-    remove_old_releases(keep_last=3)
-
-    # Step 2: Create a new release
+    # Step 1: Create a new release
     release_id = create_release(TAG_NAME, RELEASE_NAME, RELEASE_BODY)
     
     if release_id:
-        # Step 3: Upload the file to the newly created release
+        # Step 2: Upload the files to the newly created release
         upload_asset(release_id, "build/application/floats_bs.bin")
         upload_asset(release_id, "build/bootloader/bootloader_bs.bin")
         upload_asset(release_id, "build/dist/DigitalFloatsControl")
         upload_asset(release_id, "build/dist/DigitalFloatsControl.exe")
+
+        # Step 3: Remove old releases, keep only the last 3 including the new one
+        remove_old_releases(keep_last=3)
 
 
 

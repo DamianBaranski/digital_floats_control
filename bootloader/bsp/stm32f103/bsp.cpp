@@ -10,12 +10,76 @@ Bsp::Bsp()
   __HAL_RCC_AFIO_CLK_ENABLE();
   __HAL_RCC_PWR_CLK_ENABLE();
 	initClock();
+  relaysOff();
 	mRxPin.reset(new Gpio(GPIOA, GPIO_PIN_9, GPIO_MODE_AF_PP, GPIO_NOPULL, 0));
 	mTxPin.reset(new Gpio(GPIOA, GPIO_PIN_10, GPIO_MODE_INPUT, GPIO_NOPULL, 0));
   uartBus.reset(new Uart(USART1, 115200));
 
   ledPin.reset(new Gpio(GPIOC, GPIO_PIN_13, GPIO_MODE_OUTPUT_PP, GPIO_NOPULL, 0));
   ledPin->reset();
+}
+
+// The bus is used only once, so it is driven by GPIO instead of adding the I2C driver
+static void i2cDelay()
+{
+  for (volatile int i = 0; i < 10; i = i + 1) {
+  }
+}
+
+static void i2cSet(uint16_t pin, bool state)
+{
+  HAL_GPIO_WritePin(GPIOB, pin, state ? GPIO_PIN_SET : GPIO_PIN_RESET);
+  i2cDelay();
+}
+
+void Bsp::relaysOff()
+{
+  static constexpr uint16_t cScl = GPIO_PIN_6;
+  static constexpr uint16_t cSda = GPIO_PIN_7;
+  static constexpr uint8_t cAddresses[] = {0x20, 0x21, 0x22};
+  static constexpr uint8_t cRelaysOff = 0x0F; // Lower bits are inputs, upper bits are relays
+
+  __HAL_RCC_GPIOB_CLK_ENABLE();
+  HAL_GPIO_WritePin(GPIOB, cScl | cSda, GPIO_PIN_SET);
+  GPIO_InitTypeDef gpio = {};
+  gpio.Pin = cScl | cSda;
+  gpio.Mode = GPIO_MODE_OUTPUT_OD;
+  gpio.Speed = GPIO_SPEED_FREQ_LOW;
+  HAL_GPIO_Init(GPIOB, &gpio);
+
+  // Finish a transfer interrupted by the reset
+  for (int i = 0; i < 9; i++) {
+    i2cSet(cScl, false);
+    i2cSet(cScl, true);
+  }
+
+  for (uint8_t address : cAddresses) {
+    // Start
+    i2cSet(cSda, true);
+    i2cSet(cScl, true);
+    i2cSet(cSda, false);
+    i2cSet(cScl, false);
+
+    const uint8_t frame[] = {static_cast<uint8_t>(address << 1), cRelaysOff};
+    for (uint8_t byte : frame) {
+      for (int bit = 7; bit >= 0; bit--) {
+        i2cSet(cSda, byte & (1 << bit));
+        i2cSet(cScl, true);
+        i2cSet(cScl, false);
+      }
+      // ACK
+      i2cSet(cSda, true);
+      i2cSet(cScl, true);
+      i2cSet(cScl, false);
+    }
+
+    // Stop
+    i2cSet(cSda, false);
+    i2cSet(cScl, true);
+    i2cSet(cSda, true);
+  }
+
+  HAL_GPIO_DeInit(GPIOB, cScl | cSda);
 }
 
 void Bsp::reset()
@@ -51,7 +115,7 @@ void Bsp::initClock()
 extern "C"
 {
   void defaultHandler() {
-    while(true);
+    NVIC_SystemReset();
   }
 
   void SysTick_Handler()

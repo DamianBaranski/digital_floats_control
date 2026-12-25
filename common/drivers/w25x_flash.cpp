@@ -64,12 +64,12 @@ bool W25xFlash::write(uint32_t addr, const uint8_t *data, size_t len) {
 
     mSpi.start();
     mCsPin.reset();
-    mSpi.transmit(cmd, sizeof(cmd)); // Send Page Program command followed by address
-    mSpi.transmit(data, len);        // Transmit data to be programmed
+    bool result = mSpi.transmit(cmd, sizeof(cmd)); // Send Page Program command followed by address
+    result = result && mSpi.transmit(data, len);   // Transmit data to be programmed
     mCsPin.set();
     mSpi.stop();
 
-    return waitForWrite();
+    return waitForWrite() && result;
 }
 
 bool W25xFlash::sectorErase(uint32_t addr) {
@@ -126,10 +126,14 @@ uint32_t W25xFlash::readJEDECID() {
 }
 
 bool W25xFlash::erase(uint32_t address, size_t no_sectors) {
-    sectorErase(address);
+    for (size_t i = 0; i < no_sectors; i++) {
+        if (!sectorErase(address + i * getSectorSize())) {
+            return false;
+        }
+    }
     return true;
 }
 
 size_t W25xFlash::getSectorSize() {
-    return 4092;
+    return 4096;
 }

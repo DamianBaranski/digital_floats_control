@@ -1180,7 +1180,9 @@ class ErrorStatusTab(ttk.Frame):
     CHANNEL_ERRORS = [
         "RELAY_COMMUNICATION_ERROR",
         "ENDSTOP_SHORT_CIRCUIT",
-        "OVER_CURRENT_ERROR"
+        "OVER_CURRENT_ERROR",
+        "MOVEMENT_TIMEOUT_ERROR",
+        "CURRENT_SENSOR_ERROR"
     ]
     
     CHANNEL_WARNINGS = [

@@ -196,7 +196,9 @@ class ChannelSettingsTablePanel(tk.Frame):
 
     def addData(self, idx):
         while len(self.channel_settings_list) < idx:
-            self.channel_settings_list.append(ChannelSettings())
+            settings = ChannelSettings()
+            settings.setChannel(len(self.channel_settings_list))
+            self.channel_settings_list.append(settings)
         
     def setData(self, row, channelSettings):
         print("Set data:", row)
@@ -220,6 +222,10 @@ class ChannelSettingsTablePanel(tk.Frame):
 
 
 class EditDialog:
+    # Allowed values, limited by the data types used in the protocol
+    INT_RANGES = {'bridge_channel': (0, 5), 'timeout': (0, 255)}
+    CURRENT_RANGE = (0.0, 65.535)
+
     def __init__(self, parent, settings, callback):
         self.top = tk.Toplevel(parent)
         self.top.title(f"Edit Channel Settings")
@@ -244,7 +250,7 @@ class EditDialog:
             'inverse_limit_switch': 'Invert both limit switches logic',
             'rudder': 'Configure channel as rudder control',
             'bridge_channel': 'Channel number for bridge mode',
-            'timeout': 'Movement timeout in seconds',
+            'timeout': 'Movement timeout in seconds, the motor is stopped after it (0 = default 15s)',
             'max_current_warning_limit': 'Maximum current warning limit in A units',
             'max_current_error_limit': 'Maximum current error limit in A units',
             'min_current_limit': 'Minimum current limit in A units'
@@ -262,7 +268,9 @@ class EditDialog:
             label.bind('<Enter>', lambda e, k=key: self._show_tooltip(e, k))
             label.bind('<Leave>', self._hide_tooltip)
             
-            if isinstance(value, bool):
+            if key == 'channel':
+                tk.Label(row_frame, text=str(value), bg=DARK_BG, fg=TEXT_COLOR, font=FONT).pack(side='left', padx=10)
+            elif isinstance(value, bool):
                 var = tk.BooleanVar(value=value)
                 checkbox = tk.Checkbutton(row_frame, variable=var, 
                                         bg=DARK_BG, fg=TEXT_COLOR, 
@@ -272,7 +280,11 @@ class EditDialog:
                 checkbox.pack(side='left', padx=10)
                 self.entries[key] = var
             else:
-                spinbox = tk.Spinbox(row_frame, from_=0, to=65535, increment=1, width=10,
+                if key in self.INT_RANGES:
+                    low, high, step = (*self.INT_RANGES[key], 1)
+                else:
+                    low, high, step = (*self.CURRENT_RANGE, 0.1)
+                spinbox = tk.Spinbox(row_frame, from_=low, to=high, increment=step, width=10,
                                    bg=DARKER_BG, fg=TEXT_COLOR,
                                    insertbackground=TEXT_COLOR,
                                    buttonbackground=BORDER_COLOR,
@@ -319,10 +331,24 @@ class EditDialog:
             self.tooltip = None
 
     def save(self):
+        values = {}
         for key, entry in self.entries.items():
             if isinstance(entry, tk.BooleanVar):
-                self.settings.set(key, entry.get())
-            else:
-                self.settings.set(key, int(entry.get()))
+                values[key] = entry.get()
+                continue
+
+            is_int = key in self.INT_RANGES
+            low, high = self.INT_RANGES[key] if is_int else self.CURRENT_RANGE
+            try:
+                values[key] = int(entry.get()) if is_int else float(entry.get())
+                if not low <= values[key] <= high:
+                    raise ValueError
+            except ValueError:
+                messagebox.showerror("Edit Channel Settings", f"{key} has to be a number from {low} to {high}",
+                                     parent=self.top)
+                return
+
+        for key, value in values.items():
+            self.settings.set(key, value)
         self.callback(self.settings)
         self.top.destroy()

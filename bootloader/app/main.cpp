@@ -16,7 +16,15 @@ int main() {
     char inBuff[1024] = {};
     char outBuff[256] = {};
 
-    while (bootloader.isWaiting()) {
+    while (true) {
+        if (!bootloader.isWaiting()) {
+            if (bootloader.isApplicationValid()) {
+                break;
+            }
+            // Stay in the bootloader, so the firmware can be uploaded again
+            LOG << "Invalid Application, waiting for firmware";
+            bootloader.restartWaiting();
+        }
         if (UartStream::getInstance()->readLine(inBuff, sizeof(inBuff), 0)) {
             if (protocol.process(inBuff, outBuff, sizeof(outBuff))) {
                 Logger() << outBuff;
@@ -26,7 +34,5 @@ int main() {
     }
 
     bootloader.gotoApplication();
-    while (true);
-
     return 0;
 }

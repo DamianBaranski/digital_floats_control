@@ -163,7 +163,7 @@ class MonitoringDataEncoder:
         - switches: byte (bit flags)
         """
         switches = (1 if up_switch else 0) | ((1 if down_switch else 0) << 1)
-        return struct.pack('<IhBBB', timestamp, current_ma, channel, state, switches)
+        return struct.pack('<IHBBB', timestamp, current_ma, channel, state, switches)
 
 
 class ChannelSettingsEncoder:

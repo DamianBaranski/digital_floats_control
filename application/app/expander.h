@@ -15,6 +15,8 @@ public:
     }
     bool update();
     uint8_t read();
+
+    /// @brief Switches all relays off immediately and configures the inputs.
     bool configure() {
         mPcf.setAddress(mAddr);
         return mPcf.write(cPcfCfg); // Configure PCF8574: lower 4 bits as inputs, upper 4 bits as outputs

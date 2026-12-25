@@ -42,6 +42,12 @@ private:
     ///
     /// This method sets up the necessary clock configuration for the board.
     void initClock();
+
+    /// @brief Switches off all relays.
+    ///
+    /// The I/O expanders keep their outputs when the MCU is reset, so motors could
+    /// still be running. It also releases an I2C bus blocked by an interrupted transfer.
+    void relaysOff();
 };
 
 void sleep(uint32_t time_ms);

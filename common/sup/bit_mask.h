@@ -1,6 +1,8 @@
 #ifndef BIT_MASK_H
 #define BIT_MASK_H
 
+#include <cstdint>
+
 #pragma GCC push_options
 #pragma GCC optimize ("O0")
 

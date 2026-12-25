@@ -26,10 +26,16 @@
 #define ETX_APP_START_ADDRESS 0x08005000
 
 /**
+ * @def ETX_APP_MAX_SIZE
+ * @brief Size of the flash memory available for the application (see the linker script)
+ */
+#define ETX_APP_MAX_SIZE (44U * 1024U)
+
+/**
  * @def BOOTLOADER_VER
  * @brief Bootloader version string
  */
-#define BOOTLOADER_VER "BootBS v1.0"
+#define BOOTLOADER_VER "BootBS v1.1"
 
 /**
  * @class Bootloader
@@ -60,6 +66,22 @@ public:
      * defined application start address.
      */
     void gotoApplication();
+
+    /**
+     * @brief Checks if a complete application is stored in the flash.
+     *
+     * The build stores the size and the CRC-32 of the image in the reserved entries of
+     * the vector table (tools/sign_image.py). An image without them, for example loaded
+     * with a debugger, has only the stack pointer and the reset handler checked.
+     *
+     * @return True if the application can be started.
+     */
+    bool isApplicationValid();
+
+    /**
+     * @brief Starts the waiting period again.
+     */
+    void restartWaiting();
 
     /**
      * @brief Sends the bootloader version information.

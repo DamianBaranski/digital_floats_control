@@ -139,6 +139,33 @@ Python-based GUI application for device control:
 The project uses CMake build system. Each major component contains its own `CMakeLists.txt` file.
 
 
+## Motor Protection
+Any channel error switches the motor off. `OVER_CURRENT_ERROR`, `ENDSTOP_SHORT_CIRCUIT`, `MOVEMENT_TIMEOUT_ERROR` and
+`CURRENT_SENSOR_ERROR` (10 consecutive failed readings) stay active until the switch controlling the channel (gear or rudder) is changed.
+A movement timeout set to 0 means the default 15 seconds. The `bridge` setting is stored, but it isn't used by the firmware.
+
+A watchdog resets the device when the firmware stops responding. The bootloader switches all relays off right after the start.
+
+## Protocol Frame
+Frames are Base64 encoded and terminated with `\r`:
+
+| Field  | Type   | Description |
+|--------|--------|-------------|
+| `cmd`  | char   | Command, the response has the same one |
+| `len`  | uint8  | Length of `data` |
+| `crc`  | uint16 | CRC-16/CCITT-FALSE of `cmd`, `len` and `data`, little-endian |
+| `data` | bytes  | One of the structures below |
+
+The device ignores frames with a wrong CRC. The PC application accepts responses with the CRC set to 0, sent by older firmware.
+
+## Firmware Image
+The build stores the size and the CRC-32 of the image in the reserved entries of the vector table of `floats_bs.bin`
+(`tools/sign_image.py`). The bootloader doesn't start an incomplete image and waits for another upload instead:
+
+```bash
+python pc_app/utils/firmware_uploader.py /dev/ttyUSB0 build/application/floats_bs.bin
+```
+
 ## Data Structures Overview
 
 ### 1. ChannelSettings (10 bytes)
@@ -166,7 +193,7 @@ The data is packed using `struct.pack('<BBBBHHH')`:
 | 12     | `system_warnings`     | uint8  | 1    | System-wide warnings |
 
 **Enumerations:**
-- **ChannelError**: `RELAY_COMMUNICATION_ERROR`, `ENDSTOP_SHORT_CIRCUIT`, `OVER_CURRENT_ERROR`
+- **ChannelError**: `RELAY_COMMUNICATION_ERROR`, `ENDSTOP_SHORT_CIRCUIT`, `OVER_CURRENT_ERROR`, `MOVEMENT_TIMEOUT_ERROR`, `CURRENT_SENSOR_ERROR`
 - **ChannelWarning**: `MOVEMENT_TIMEOUT`, `OVER_CURRENT_WARNING`, `UNDER_CURRENT_WARNING`, `ADC_COMMUNICATION_ERROR`
 - **SystemWarning**: `LOW_VOLTAGE`, `HIGH_VOLTAGE`, `EXT_MEMORY_ERROR`
 
@@ -188,11 +215,11 @@ The data is packed using `struct.pack('<BBBBHHH')`:
 
 ---
 
-### 4. MonitoringData (8 bytes)
+### 4. MonitoringData (9 bytes)
 | Offset | Field       | Type   | Size | Description |
 |--------|-------------|--------|------|-------------|
 | 0–3    | `timestamp` | uint32 | 4    | Timestamp in milliseconds |
-| 4–5    | `current`   | int16  | 2    | Motor current (A) |
+| 4–5    | `current`   | uint16 | 2    | Motor current (mA) |
 | 6      | `channel`   | uint8  | 1    | Channel number    |
 | 7      | `state`     | uint8  | 1    | State: `UP`, `DOWN`, `MOVING`, `ERROR` |
 | 8      | `switches`  | uint8  | 1    | Bit 0 = UP switch, Bit 1 = DOWN switch |
@@ -227,7 +254,7 @@ The data is packed using `struct.pack('<BBBBHHH')`:
 - **ChannelSettings (10B)** → Per-channel configuration  
 - **ErrorStatus (13B)** → Errors/warnings across channels + system  
 - **FirmwareInfo (140B)** → Device firmware metadata  
-- **MonitoringData (8B)** → Real-time channel monitoring  
+- **MonitoringData (9B)** → Real-time channel monitoring  
 - **StatusData (9B)** → Global device status
 - **RemoteControlData (1B)** → Remote control data
 

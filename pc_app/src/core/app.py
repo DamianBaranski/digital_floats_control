@@ -9,8 +9,15 @@ from ui.widgets.logs.log_output_panel import LogOutputPanel
 from ui.widgets.base.detachable_notebook import DetachableNotebook
 from ui.theme import DARK_BG, DARKER_BG, BORDER_COLOR, TEXT_COLOR, FONT, HEADER_FONT
 
+import logging
+import queue
 import tkinter as tk
-from tkinter import ttk
+from tkinter import messagebox, ttk
+
+logger = logging.getLogger(__name__)
+
+DEFAULT_PORT = "/dev/ttyUSB0"
+UI_QUEUE_INTERVAL_MS = 30
 
 class DigitalFloatsApp(tk.Frame):
     def __init__(self, parent):
@@ -18,8 +25,9 @@ class DigitalFloatsApp(tk.Frame):
         self.parent = parent
         self.parent.title("Digital Floats App")
         self.parent.configure(bg=DARK_BG)
-        self.device_client = DeviceClient()
-        self.device_client.connect("/dev/ttyUSB0")
+        # Widgets can be used only from the main thread, so responses are passed via a queue
+        self._ui_queue = queue.Queue()
+        self.device_client = DeviceClient(dispatch=self._ui_queue.put)
         # Status data will be loaded on connection via SystemStatusPanel.update()
         # Firmware info will be loaded on connection via QuickStatusPanel.loadFirmwareInfo()
 
@@ -105,13 +113,39 @@ class DigitalFloatsApp(tk.Frame):
         # Bind the window close event
         parent.protocol("WM_DELETE_WINDOW", self.on_closing)
 
-        self.ui_port.setPorts(self.device_client.getPortList())
+        ports = self.device_client.getPortList()
+        self.ui_port.setPorts(ports)
+        self._process_ui_queue()
+
+        # Connect automatically if the default port is available
+        if DEFAULT_PORT in ports:
+            try:
+                self.device_client.connect(DEFAULT_PORT)
+            except (OSError, ValueError) as e:
+                logger.warning(f"Can't open {DEFAULT_PORT}: {e}")
+            self.ui_port.setStatus(self.device_client.isConnected())
+
+    def _process_ui_queue(self):
+        try:
+            while True:
+                deliver = self._ui_queue.get_nowait()
+                try:
+                    deliver()
+                except Exception:
+                    # For example the widget was destroyed when its tab was detached
+                    logger.exception("Response callback failed")
+        except queue.Empty:
+            pass
+        self.after(UI_QUEUE_INTERVAL_MS, self._process_ui_queue)
 
     def connect_to_device(self, port):
         if self.device_client.isConnected():
             self.device_client.disconnect()
         else:
-            self.device_client.connect(port)
+            try:
+                self.device_client.connect(port)
+            except (OSError, ValueError) as e:
+                messagebox.showerror("Connection", f"Can't open port {port}:\n{e}")
             # Load firmware info and status data when connected
             if self.device_client.isConnected():
                 if 'Status' in self.tabs:
@@ -127,6 +161,7 @@ class DigitalFloatsApp(tk.Frame):
         self.ui_port.setStatus(self.device_client.isConnected())
         
     def on_closing(self):
+        self.device_client.disconnect()
         self.parent.destroy()   # Destroy the window
 
     def on_connected(self, status):

@@ -116,9 +116,18 @@ public:
     bool setSettings(const ControlChannelSettings &settings);
 
     /**
+     * @brief Updates the settings without touching the hardware
+     * @param settings The settings structure containing all configuration parameters
+     *
+     * Unlike setSettings() it doesn't reconfigure the I/O expander, which is shared
+     * with another channel and would switch off its relays.
+     */
+    void updateSettings(const ControlChannelSettings &settings);
+
+    /**
      * @brief Sets the motor direction
      * @param dir The direction to set (true = forward/up, false = reverse/down)
-     * @return true if the motor direction was successfully set, false if an error occurred
+     * @return true if the motor is powered, false if the channel is disabled or already at the limit
      * 
      * Activates the motor in the specified direction. The actual direction of movement
      * depends on the channel configuration (may be inverted) and the current position
@@ -126,6 +135,10 @@ public:
      */
     bool setMotor(bool dir);
 
+    /**
+     * @brief Switches the motor off
+     * @return Always false, as the motor is not powered
+     */
     bool disableMotor();
 
     /**

@@ -31,10 +31,22 @@ public:
 
     bool connectionTest() const;
 
+    /// @brief Stores the current reading as the zero current offset.
+    /// Must be called only when no current is flowing.
+    /// @return True if the offset was measured, false otherwise.
+    bool calibrate();
+
+    /// @brief Without a calibration the readings are meaningless and read() fails.
+    bool isCalibrated() const { return mCalibrated; }
+
 private:
+    bool readRaw(uint16_t &value);
+    uint16_t swapBytes(uint16_t value) const;
     float calculateCurrent(uint16_t adc);
     II2cMaster* mI2c;
     uint8_t mAddress;
+    uint16_t mCalibrationOffset; // Calibration offset for the ADC readings
+    bool mCalibrated;            // True when mCalibrationOffset is valid
 };
 
 #endif

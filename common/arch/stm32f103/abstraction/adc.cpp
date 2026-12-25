@@ -19,7 +19,7 @@ Adc::Adc(ADC_TypeDef* adcInstance)
     ADC_ChannelConfTypeDef sConfig = {0};
     sConfig.Channel = ADC_CHANNEL_0; // Default channel, can be changed later
     sConfig.Rank = ADC_REGULAR_RANK_1;
-    sConfig.SamplingTime = ADC_SAMPLETIME_1CYCLE_5;
+    sConfig.SamplingTime = ADC_SAMPLETIME_55CYCLES_5;
 
     if (HAL_ADC_ConfigChannel(&mAdcHandle, &sConfig) != HAL_OK)
     {

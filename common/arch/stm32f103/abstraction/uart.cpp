@@ -55,7 +55,8 @@ bool Uart::send(const uint8_t *data, std::size_t len)
 
 bool Uart::isSending() const
 {
-    return ! (mHandle.Instance->SR & USART_SR_TXE);
+    // TXE is set already when the last byte is still being sent, so use the HAL state
+    return mHandle.gState != HAL_UART_STATE_READY;
 }
 
 void Uart::registerTxCallback(std::function<void()> callback)

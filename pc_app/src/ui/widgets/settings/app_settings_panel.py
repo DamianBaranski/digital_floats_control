@@ -1,5 +1,5 @@
 import tkinter as tk
-from tkinter import ttk, colorchooser
+from tkinter import ttk, colorchooser, messagebox
 import json
 from ui.widgets.settings.user_settings_panel import UserSettingsPanel
 from src.core.datatypes.channel_settings import ChannelSettings
@@ -52,6 +52,7 @@ class AppSettingsPanel(tk.Frame):
     def __init__(self, parent, device_client=None):
         super().__init__(parent, bg=DARK_BG)
         self.device_client = device_client
+        self.loaded_channels = set()  # Only channels read from the device can be edited and saved
         self.create_widgets()
 
     def create_widgets(self):
@@ -200,21 +201,11 @@ class AppSettingsPanel(tk.Frame):
     
     def _edit_channel(self, channel_idx):
         """Open edit dialog for a specific channel."""
-        # Ensure data exists for this channel
-        self.channel_settings_table.addData(channel_idx + 1)
-        
-        # Get or create settings for this channel
-        try:
-            settings = self.channel_settings_table.getData(channel_idx)
-        except:
-            settings = ChannelSettings()
-            settings.setChannel(channel_idx)
-            self.channel_settings_table.setData(channel_idx, settings)
-        
-        if not settings:
-            settings = ChannelSettings()
-            settings.setChannel(channel_idx)
-            self.channel_settings_table.setData(channel_idx, settings)
+        if channel_idx not in self.loaded_channels:
+            messagebox.showwarning("Channel Settings", "Load the settings from the device first.")
+            return
+
+        settings = self.channel_settings_table.getData(channel_idx)
         
         # Open edit dialog (EditDialog is in channel_settings_table_panel)
         from ui.widgets.settings.channel_settings_table_panel import EditDialog
@@ -280,6 +271,7 @@ class AppSettingsPanel(tk.Frame):
         status = [False] * 6
         def callback(channel_settings, idx):
             status[idx] = True
+            self.loaded_channels.add(idx)
             self.channel_settings_table.addData(idx + 1)
             self.channel_settings_table.setData(idx, channel_settings)
             self.updateChannelDisplay(idx)
@@ -293,8 +285,17 @@ class AppSettingsPanel(tk.Frame):
         if not self.device_client:
             return
             
-        for i in range(6):
+        if not self.device_client.isConnected():
+            messagebox.showwarning("Channel Settings", "Device is not connected.")
+            return
+
+        # Settings which were not loaded are only defaults, don't overwrite the device with them
+        if not self.loaded_channels:
+            messagebox.showwarning("Channel Settings", "Load the settings from the device first.")
+            return
+
+        for i in sorted(self.loaded_channels):
             channel_settings = self.channel_settings_table.getData(i)
-            if channel_settings:
-                self.device_client.command(requests.UpdateChannelSettingsRequest(channel_settings), lambda success: print(f"Channel {i} settings saved: {success}"))
-            
+            channel_settings.setChannel(i)
+            self.device_client.command(requests.UpdateChannelSettingsRequest(channel_settings),
+                                       lambda response, idx=i: print(f"Channel {idx} settings saved"))

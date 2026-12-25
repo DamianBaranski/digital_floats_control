@@ -11,7 +11,7 @@
 
 class UartStream {
     public:
-        UartStream(IUart &uart):mUart(uart), mLines(0), mSending(0) {
+        UartStream(IUart &uart):mUart(uart), mLinesReceived(0), mLinesRead(0), mSending(0), mTxBusy(false) {
             if(mInstance) {
                 assert("Cannot create second instance");
             }
@@ -33,45 +33,71 @@ class UartStream {
             return mInstance;
         }
 
+        /// Reads one '\r' terminated line. The result is always null terminated.
+        /// Lines which do not fit into the buffer are dropped and returned as empty.
         bool readLine(char *buff, size_t buff_size, size_t readed) {
-            if(mLines == 0) return false;
-            for(size_t i=0; i<buff_size; i++){
-                buff[i] = mRxBuffer.pop();
-                if(buff[i] == '\r') {
-                    mLines--;
-                    buff[i] = 0;
+            (void) readed;
+            if(mLinesReceived == mLinesRead) {
+                if(mRxBuffer.full()) {
+                    // Garbage without a line ending, drop it to be able to receive again
+                    mRxBuffer.remove(mRxBuffer.size());
+                }
+                return false;
+            }
+
+            size_t len = 0;
+            bool tooLong = false;
+            while(!mRxBuffer.empty()) {
+                char c = mRxBuffer.pop();
+                if(c == '\r') {
+                    mLinesRead = mLinesRead + 1;
+                    buff[tooLong ? 0 : len] = 0;
                     return true;
                 }
+                if(len + 1 < buff_size) {
+                    buff[len++] = c;
+                } else {
+                    tooLong = true;
+                }
             }
-            return true;
+            return false;
         }
 
     private:
     void txCompleted(){
         mTxBuffer.remove(mSending);
+        mSending = 0;
+        mTxBusy = false;
         if(!mTxBuffer.empty()) {
             send();
         }
     }
 
     void rxCompleted(uint8_t data){
-        mRxBuffer.push(data);
-        if(data=='\r') {
-            mLines++;
+        // Count only the line endings which are really stored in the buffer
+        if(mRxBuffer.push(data) && data=='\r') {
+            mLinesReceived = mLinesReceived + 1;
         }
     }
 
     void send() {
-        if(mUart.isSending()) {
+        // mSending must not change until the ongoing transfer is completed
+        if(mTxBusy || mUart.isSending() || mTxBuffer.empty()) {
             return;
         }
+        mTxBusy = true;
         mSending = mTxBuffer.chunkSize();
-        mUart.send(mTxBuffer.front(), mSending);
+        if(!mUart.send(mTxBuffer.front(), mSending)) {
+            mSending = 0;
+            mTxBusy = false;
+        }
     }
 
     IUart &mUart;
-    size_t mLines;
-    size_t mSending;
+    volatile size_t mLinesReceived; ///< Written only by the RX interrupt
+    volatile size_t mLinesRead;     ///< Written only by the main loop
+    volatile size_t mSending;
+    volatile bool mTxBusy;
     static UartStream *mInstance;
     RingBuffer<uint8_t, 1024> mTxBuffer;
     RingBuffer<char, 1024> mRxBuffer;

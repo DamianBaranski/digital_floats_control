@@ -1,192 +1,111 @@
 #include <gtest/gtest.h>
-#include <gmock/gmock.h>
+#include <string>
+#include <vector>
 #include "../protocol.h"
 
-using ::testing::_;
-using ::testing::Return;
-using ::testing::SetArgPointee;
-using ::testing::DoAll;
+namespace {
 
-// Test structures for input and output
-struct TestInData {
-    uint32_t value;
-};
+typedef Protocol<160, 3> TestProtocol;
 
-struct TestOutData {
-    uint32_t result;
-};
+std::string makeFrame(char cmd, const std::vector<uint8_t> &data)
+{
+    std::vector<uint8_t> frame = {static_cast<uint8_t>(cmd), static_cast<uint8_t>(data.size())};
+    uint16_t crc = Crc::crc16(data.data(), data.size(), Crc::crc16(frame.data(), 2));
+    frame.push_back(crc & 0xFF);
+    frame.push_back(crc >> 8);
+    frame.insert(frame.end(), data.begin(), data.end());
+    std::vector<char> encoded(Base64::encodedSize(frame.size()));
+    Base64::encode(frame.data(), frame.size(), encoded.data());
+    return encoded.data();
+}
 
-// Protocol frame structure for testing
-struct __attribute__((__packed__)) TestFrame {
-    char cmd;
-    uint8_t len;
-    TestInData data;
-    uint16_t crc;
-};
-
-class ProtocolTest : public ::testing::Test {
-protected:
-    void SetUp() override {
-        base64Mock = &Base64Mock::getReference();
-    }
-
-    void TearDown() override {
-        base64Mock->clean();
-        ::testing::Mock::VerifyAndClearExpectations(base64Mock);
-    }
-
-    Base64Mock* base64Mock;
-};
-
-// Command handler function for testing
-bool testCommandHandler(const TestInData& inData, TestOutData& outData, size_t& outDataLen) {
-    outData.result = inData.value * 2;  // Simple multiplication
-    outDataLen = sizeof(TestOutData);
+// Doubles the received byte
+bool doubleHandler(const uint8_t &in, uint8_t &out, size_t &outlen)
+{
+    out = in * 2;
+    outlen = 1;
     return true;
 }
 
-TEST_F(ProtocolTest, RegisterCommandSuccessfully) {
-    Protocol<TestInData, TestOutData, 5> protocol;
-    EXPECT_TRUE(protocol.registerCmd('A', testCommandHandler));
+} // namespace
+
+TEST(CrcTest, KnownValues)
+{
+    const uint8_t data[] = {'1', '2', '3', '4', '5', '6', '7', '8', '9'};
+    EXPECT_EQ(Crc::crc16(data, sizeof(data)), 0x29B1);
+    EXPECT_EQ(Crc::crc32(data, sizeof(data)), 0xCBF43926u);
+    EXPECT_EQ(Crc::crc32(data + 4, 5, Crc::crc32(data, 4)), 0xCBF43926u);
 }
 
-TEST_F(ProtocolTest, RegisterSameCommandTwiceFails) {
-    Protocol<TestInData, TestOutData, 5> protocol;
-    EXPECT_TRUE(protocol.registerCmd('A', testCommandHandler));
-    EXPECT_FALSE(protocol.registerCmd('A', testCommandHandler));
+TEST(ProtocolTest, RegisterCommands)
+{
+    TestProtocol protocol;
+    EXPECT_TRUE(protocol.registerCmd('A', doubleHandler));
+    EXPECT_FALSE(protocol.registerCmd('A', doubleHandler));
+    EXPECT_TRUE(protocol.registerCmd('B', doubleHandler));
+    EXPECT_TRUE(protocol.registerCmd('C', doubleHandler));
+    EXPECT_FALSE(protocol.registerCmd('D', doubleHandler));
 }
 
-TEST_F(ProtocolTest, RegisterMoreCommandsThanCapacityFails) {
-    Protocol<TestInData, TestOutData, 2> protocol;
-    EXPECT_TRUE(protocol.registerCmd('A', testCommandHandler));
-    EXPECT_TRUE(protocol.registerCmd('B', testCommandHandler));
-    EXPECT_FALSE(protocol.registerCmd('C', testCommandHandler));
+TEST(ProtocolTest, ProcessValidCommand)
+{
+    TestProtocol protocol;
+    protocol.registerCmd('A', doubleHandler);
+    char out[32];
+    ASSERT_TRUE(protocol.process(makeFrame('A', {21}).c_str(), out, sizeof(out)));
+    EXPECT_EQ(makeFrame('A', {42}), out);
 }
 
-TEST_F(ProtocolTest, ProcessValidCommand) {
-    Protocol<TestInData, TestOutData, 5> protocol;
-    protocol.registerCmd('A', testCommandHandler);
-
-    // Mock input data
-    const char inputStr[] = "TestInput";
-    char outputStr[100];
-    
-    // Setup expected behavior for Base64 mock
-    EXPECT_CALL(*base64Mock, decodedSize(inputStr))
-        .WillOnce(Return(sizeof(TestFrame)));
-
-    EXPECT_CALL(*base64Mock, decode(_, _, _))
-        .WillOnce(DoAll(
-            [](const char*, uint8_t* output, size_t* len) {
-                auto* decoded = reinterpret_cast<TestFrame*>(output);
-                decoded->cmd = 'A';
-                decoded->len = sizeof(TestInData);
-                decoded->data.value = 42;
-                decoded->crc = 0;
-                *len = sizeof(TestFrame);
-                return true;
-            },
-            Return(true)
-        ));
-
-    EXPECT_CALL(*base64Mock, encodedSize(_))
-        .WillOnce(Return(50));  // Return a size smaller than output buffer
-
-    EXPECT_CALL(*base64Mock, encode(_, _, _))
-        .WillOnce(Return(true));
-
-    EXPECT_TRUE(protocol.process(inputStr, outputStr, sizeof(outputStr)));
+TEST(ProtocolTest, RejectsEveryCorruptedCharacter)
+{
+    TestProtocol protocol;
+    int calls = 0;
+    protocol.registerCmd('A', [&](const uint8_t &, uint8_t &, size_t &) { calls++; return true; });
+    const std::string valid = makeFrame('A', {1, 2, 3, 4, 5});
+    char out[32];
+    for (size_t i = 0; i < valid.size(); i++)
+    {
+        for (char c : std::string("*A/=z"))
+        {
+            std::string frame = valid;
+            if (frame[i] == c)
+            {
+                continue;
+            }
+            frame[i] = c;
+            EXPECT_FALSE(protocol.process(frame.c_str(), out, sizeof(out))) << frame;
+        }
+    }
+    EXPECT_EQ(calls, 0);
 }
 
-TEST_F(ProtocolTest, ProcessFailsWithInvalidBase64Input) {
-    Protocol<TestInData, TestOutData, 5> protocol;
-    const char inputStr[] = "InvalidInput";
-    char outputStr[100];
-    
-    EXPECT_CALL(*base64Mock, decodedSize(inputStr))
-        .WillOnce(Return(1000));  // Return size larger than possible
-
-    EXPECT_FALSE(protocol.process(inputStr, outputStr, sizeof(outputStr)));
+TEST(ProtocolTest, RejectsMalformedInput)
+{
+    TestProtocol protocol;
+    protocol.registerCmd('A', doubleHandler);
+    char out[32];
+    EXPECT_FALSE(protocol.process("", out, sizeof(out)));
+    EXPECT_FALSE(protocol.process("=", out, sizeof(out)));
+    EXPECT_FALSE(protocol.process("==", out, sizeof(out)));
+    EXPECT_FALSE(protocol.process("QQ==", out, sizeof(out)));
+    EXPECT_FALSE(protocol.process(std::string(400, 'A').c_str(), out, sizeof(out)));
+    EXPECT_FALSE(protocol.process(makeFrame('X', {1}).c_str(), out, sizeof(out)));
 }
 
-TEST_F(ProtocolTest, ProcessFailsWithUnregisteredCommand) {
-    Protocol<TestInData, TestOutData, 5> protocol;
-    const char inputStr[] = "TestInput";
-    char outputStr[100];
-    
-    EXPECT_CALL(*base64Mock, decodedSize(inputStr))
-        .WillOnce(Return(sizeof(TestFrame)));
-
-    EXPECT_CALL(*base64Mock, decode(_, _, _))
-        .WillOnce(DoAll(
-            [](const char*, uint8_t* output, size_t*) {
-                auto* decoded = reinterpret_cast<TestFrame*>(output);
-                decoded->cmd = 'X';  // Unregistered command
-                decoded->len = sizeof(TestInData);
-                decoded->data.value = 42;
-                decoded->crc = 0;
-                return true;
-            },
-            Return(true)
-        ));
-
-    EXPECT_FALSE(protocol.process(inputStr, outputStr, sizeof(outputStr)));
+TEST(ProtocolTest, HandlerFailure)
+{
+    TestProtocol protocol;
+    protocol.registerCmd('A', [](const uint8_t &, uint8_t &, size_t &) { return false; });
+    char out[32];
+    EXPECT_FALSE(protocol.process(makeFrame('A', {1}).c_str(), out, sizeof(out)));
 }
 
-TEST_F(ProtocolTest, ProcessFailsWithInsufficientOutputBuffer) {
-    Protocol<TestInData, TestOutData, 5> protocol;
-    protocol.registerCmd('A', testCommandHandler);
-    const char inputStr[] = "TestInput";
-    char outputStr[10];  // Small buffer
-    
-    EXPECT_CALL(*base64Mock, decodedSize(inputStr))
-        .WillOnce(Return(sizeof(TestFrame)));
-
-    EXPECT_CALL(*base64Mock, decode(_, _, _))
-        .WillOnce(DoAll(
-            [](const char*, uint8_t* output, size_t* len) {
-                auto* decoded = reinterpret_cast<TestFrame*>(output);
-                decoded->cmd = 'A';
-                decoded->len = sizeof(TestInData);
-                decoded->data.value = 42;
-                decoded->crc = 0;
-                *len = sizeof(TestFrame);
-                return true;
-            },
-            Return(true)
-        ));
-
-    EXPECT_CALL(*base64Mock, encodedSize(_))
-        .WillOnce(Return(100));  // Return size larger than output buffer
-
-    EXPECT_FALSE(protocol.process(inputStr, outputStr, sizeof(outputStr)));
-}
-
-// Add test for command handler failure
-TEST_F(ProtocolTest, ProcessFailsWhenCommandHandlerFails) {
-    Protocol<TestInData, TestOutData, 5> protocol;
-    
-    // Register a command handler that always fails
-    protocol.registerCmd('A', [](const TestInData&, TestOutData&, size_t&) { return false; });
-    
-    const char inputStr[] = "TestInput";
-    char outputStr[100];
-    
-    EXPECT_CALL(*base64Mock, decodedSize(inputStr))
-        .WillOnce(Return(sizeof(TestFrame)));
-
-    EXPECT_CALL(*base64Mock, decode(_, _, _))
-        .WillOnce(DoAll(
-            [](const char*, uint8_t* output, size_t*) {
-                auto* decoded = reinterpret_cast<TestFrame*>(output);
-                decoded->cmd = 'A';
-                decoded->len = sizeof(TestInData);
-                decoded->data.value = 42;
-                decoded->crc = 0;
-                return true;
-            },
-            Return(true)
-        ));
-
-    EXPECT_FALSE(protocol.process(inputStr, outputStr, sizeof(outputStr)));
+TEST(ProtocolTest, OutputBufferHasToFitTheHeader)
+{
+    TestProtocol protocol;
+    protocol.registerCmd('A', doubleHandler);
+    // 5 bytes are encoded as 8 characters and the terminator
+    char out[9];
+    EXPECT_FALSE(protocol.process(makeFrame('A', {1}).c_str(), out, 8));
+    EXPECT_TRUE(protocol.process(makeFrame('A', {1}).c_str(), out, 9));
 }

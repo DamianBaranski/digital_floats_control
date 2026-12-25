@@ -62,7 +62,12 @@ bool Base64::decode(const char *input, unsigned char *output, size_t *out_len)
 {
     size_t input_len = strlen(input);
 
-    if (input_len % 4 != 0)
+    if (input_len == 0 || input_len % 4 != 0)
+        return false;
+
+    // Padding is allowed only at the end
+    const char *pad = strchr(input, '=');
+    if (pad && (pad < input + input_len - 2 || input[input_len - 1] != '='))
         return false;
 
     *out_len = input_len / 4 * 3;

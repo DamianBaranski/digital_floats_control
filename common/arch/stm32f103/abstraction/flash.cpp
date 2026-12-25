@@ -1,7 +1,6 @@
 #include "flash.h"
 #include "stm32f1xx_hal.h"
 #include <cstring>   // For memcpy
-#include <cassert>   // For assert
 #include <algorithm> // For std::min
 
 bool Flash::erase(uint32_t address, size_t no_sectors)
@@ -35,8 +34,11 @@ bool Flash::write(uint32_t address, const uint8_t *data, size_t size)
     HAL_StatusTypeDef status;
     uint64_t data64 = 0; // For 64-bit chunks
 
-    // Ensure the provided address is aligned to 64-bit (8-byte) boundary
-    assert((address % sizeof(uint64_t)) == 0);
+    // The address must be aligned to 64-bit (8-byte) boundary
+    if ((address % sizeof(uint64_t)) != 0)
+    {
+        return false;
+    }
 
     // Unlock the Flash to enable the flash control register access
     status = HAL_FLASH_Unlock();
@@ -64,7 +66,7 @@ bool Flash::write(uint32_t address, const uint8_t *data, size_t size)
     // Lock the Flash to disable the flash control register access
     HAL_FLASH_Lock();
 
-    return true;
+    return status == HAL_OK;
 }
 
 bool Flash::read(uint32_t address, uint8_t *data, size_t size)

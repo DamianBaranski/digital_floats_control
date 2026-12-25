@@ -109,6 +109,19 @@ private:
    */
   void processStateRequests();
 
+  /**
+   * @brief Applies changed settings to the channels
+   *
+   * A running motor keeps its settings until it stops, unless the channel gets disabled.
+   */
+  void applySettings();
+
+  /** @brief Checks if any motor is powered */
+  bool isAnyMotorDriving() const;
+
+  /** @brief Switches off the relays of all channels immediately */
+  void allRelaysOff();
+
   void updateExpanderState();
 
   void updateMonitoringData();
@@ -139,6 +152,8 @@ public:
   
   Expander mExpanders[NO_CHANNELS/2];
 
+  State mState;
+
   /** @brief Array of control channel objects */
   ControlChannel mChannels[NO_CHANNELS];
   
@@ -146,8 +161,6 @@ public:
   Settings<State::ChannelSettings> mChannelsSettings;
 
   Adc121c mCurrentSensors[NO_CHANNELS];
-
-  State mState;
 
   /** @brief UART communication */
   UARTCommunication mUartCommunication;

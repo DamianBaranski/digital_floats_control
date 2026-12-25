@@ -1,7 +1,7 @@
 #include "control_channel.h"
 #include "bsp.h"
 
-ControlChannel::ControlChannel(Expander &expander, II2cMaster &i2c) : mSettings{}, mExpander(expander)
+ControlChannel::ControlChannel(Expander &expander, II2cMaster &i2c) : mSettings{}, mExpander(expander), mPcfChannel(0)
 {
 }
 
@@ -16,6 +16,11 @@ bool ControlChannel::setSettings(const ControlChannelSettings &settings)
     return true;
 }
 
+void ControlChannel::updateSettings(const ControlChannelSettings &settings)
+{
+    mSettings = settings;
+}
+
 bool ControlChannel::configure()
 {
     return mExpander.configure();
@@ -26,18 +31,24 @@ bool ControlChannel::setMotor(bool dir) {
     // - If moving up (dir=true) and the DOWN limit switch is not active, allow movement
     // - If moving down (dir=false) and the UP limit switch is not active, allow movement
     // This prevents driving the motor against an already reached limit
+    if(!mSettings.enable) {
+        return disableMotor();
+    }
+
+    // Only the relays are swapped, limit switches have their own inversion settings
+    bool relayDir = mSettings.inverse_motor ? !dir : dir;
     if((dir && !getLimitSwitchState(LimitSwitch::DOWN)) || (!dir && !getLimitSwitchState(LimitSwitch::UP))) {
-        mExpander.setMotor(mPcfChannel, true, dir);
+        mExpander.setMotor(mPcfChannel, true, relayDir);
+        return true;
     } else {
         // Disable motor if attempting to drive against an active limit switch
-        mExpander.setMotor(mPcfChannel, false, dir);
+        return disableMotor();
     }
-    return true;
 }
 
 bool ControlChannel::disableMotor() {
     mExpander.setMotor(mPcfChannel, false, false);
-    return true;
+    return false;
 }
 
 GearState ControlChannel::getChannelState()

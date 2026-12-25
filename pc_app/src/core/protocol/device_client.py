@@ -5,8 +5,9 @@ import time
 import logging
 import glob
 import os
-from typing import Callable, List, Tuple
-from core.protocol.requests import BaseProtocolMessage
+import queue
+from typing import Callable, List, Optional, Tuple
+from core.protocol.requests import BaseProtocolMessage, Protocol
 
 # SIM_ENABLED: Set to 1 to enable simulator port detection, 0 to disable
 SIM_ENABLED = 1
@@ -14,12 +15,20 @@ SIM_ENABLED = 1
 logger = logging.getLogger(__name__)
 
 class DeviceClient:
-    def __init__(self):
+    def __init__(self, dispatch: Optional[Callable[[Callable], None]] = None):
+        """
+        :param dispatch: Called from the communication thread with a function which
+            delivers a response. GUI has to use it to run callbacks in the main thread.
+            By default callbacks are called directly from the communication thread.
+        """
+        self._dispatch = dispatch or (lambda deliver: deliver())
+        self._rx_buffer = b''
         self.serial = None
         self.logs: List[str] = []
         self.subscriptions: List[Tuple[BaseProtocolMessage, Callable]] = []
-        self.commands: List[Tuple[BaseProtocolMessage, Callable]] = []
+        self.commands: 'queue.Queue[Tuple[BaseProtocolMessage, Callable, float]]' = queue.Queue()
         self._stop_flag = threading.Event()
+        self._wake_flag = threading.Event()  # Set when there is a new command to send
         self.thread = None
 
     def getPortList(self):
@@ -62,8 +71,9 @@ class DeviceClient:
     def subscribe(self, message: BaseProtocolMessage, callback: Callable):
         self.subscriptions.append((message, callback))
 
-    def command(self, message: BaseProtocolMessage, callback: Callable):
-        self.commands.append((message, callback))
+    def command(self, message: BaseProtocolMessage, callback: Callable, timeout: float = 2.0):
+        self.commands.put((message, callback, timeout))
+        self._wake_flag.set()
 
     def _add_logs(self, log_line: str):
         self.logs.append(log_line)
@@ -74,6 +84,7 @@ class DeviceClient:
             self.disconnect()
 
         self._stop_flag.clear()
+        self._rx_buffer = b''
         
         # Handle simulator port prefix (only if SIM_ENABLED)
         actual_port = port
@@ -92,10 +103,13 @@ class DeviceClient:
     
     def disconnect(self):
         self._stop_flag.set()
+        self._wake_flag.set()
         if self.thread is not None and self.thread.is_alive():
             self.thread.join()
         if self.serial is not None:
             self.serial.close()
+        # Don't send outdated commands after the next connection
+        self._take_commands()
     
     def isConnected(self):
         if self.serial is not None:
@@ -103,6 +117,14 @@ class DeviceClient:
         else:
             return False
         
+    def _take_commands(self) -> List[Tuple[BaseProtocolMessage, Callable, float]]:
+        commands = []
+        try:
+            while True:
+                commands.append(self.commands.get_nowait())
+        except queue.Empty:
+            return commands
+
     def _thread_fn(self):
         while not self._stop_flag.is_set():
             start = time.time()
@@ -112,44 +134,68 @@ class DeviceClient:
                 self._handle_message(message, callback)
 
             # Handle one-time commands
-            for message, callback in list(self.commands):
-                self._handle_message(message, callback)
-            self.commands.clear()
+            self._wake_flag.clear()
+            for message, callback, timeout in self._take_commands():
+                if self._stop_flag.is_set():
+                    break
+                self._handle_message(message, callback, timeout)
 
             elapsed = time.time() - start
             logger.debug(f"Loop time: {elapsed:.3f}s")
-            time.sleep(0.1)
+            self._wake_flag.wait(0.1)
 
-    def _handle_message(self, message: BaseProtocolMessage, callback: Callable):
+    def _handle_message(self, message: BaseProtocolMessage, callback: Callable, timeout: float = 2.0):
         try:
             msg = message.send_request()
             self.serial.write(msg)
-            self._await_response(message, callback)
+            self._await_response(message, callback, timeout)
         except Exception as e:
             logger.warning(f"Error during message handling: {e}")
 
-    def _await_response(self, message: BaseProtocolMessage, callback: Callable):
-        start_time = time.time()
-        timeout = 2.0
+    def _read_line(self) -> Optional[bytes]:
+        """Returns the next not empty line or None if it isn't complete yet."""
+        self._rx_buffer += self.serial.read(self.serial.in_waiting)
+        while True:
+            # The device sends CRLF, the simulator only CR
+            ends = [pos for pos in (self._rx_buffer.find(b'\r'), self._rx_buffer.find(b'\n')) if pos >= 0]
+            if not ends:
+                return None
+            line = self._rx_buffer[:min(ends)].strip()
+            self._rx_buffer = self._rx_buffer[min(ends) + 1:]
+            if line:
+                return line
 
-        while time.time() - start_time < timeout:
-            if self.serial.in_waiting:
-                response = self.serial.readline()
-                decoded = response.decode(errors="ignore").strip()
+    def _await_response(self, message: BaseProtocolMessage, callback: Callable, timeout: float = 2.0):
+        deadline = time.monotonic() + timeout
 
-                if 'LOG:' in decoded:
-                    self._add_logs(decoded)
-                    continue
-
-                try:
-                    parsed = message.parse_response(response)
-                    if parsed is not None:
-                        callback(parsed)
-                    return
-                except Exception as e:
-                    logger.warning(f"Failed to parse response: {e}")
-                    return
-            else:
+        while time.monotonic() < deadline and not self._stop_flag.is_set():
+            line = self._read_line()
+            if line is None:
                 time.sleep(0.01)
+                continue
 
-        logger.warning("Timeout waiting for response.")
+            if b'LOG:' in line:
+                self._add_logs(line.decode(errors="ignore"))
+                continue
+
+            try:
+                frame = Protocol.decode_frame(line)
+            except ValueError as e:
+                logger.warning(f"Ignored invalid frame: {e}")
+                continue
+
+            if not message.matches_response(frame):
+                logger.warning(f"Ignored response to another request: {frame.cmd}")
+                continue
+
+            try:
+                parsed = message.parse_response(line)
+            except Exception as e:
+                logger.warning(f"Failed to parse response: {e}")
+                return
+            if parsed is not None:
+                self._dispatch(lambda: callback(parsed))
+            return
+
+        if not self._stop_flag.is_set():
+            logger.warning("Timeout waiting for response.")

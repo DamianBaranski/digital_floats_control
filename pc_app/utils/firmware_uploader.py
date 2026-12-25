@@ -1,80 +1,108 @@
+import os
+import queue
 import sys
 import time
-import logging
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'src'))
+
 from core.protocol.device_client import DeviceClient
 from core.protocol import requests
-from tqdm import tqdm   # <-- add this
+from tqdm import tqdm
+
+BOOTLOADER_NAME = "BootBS"
+MAX_FIRMWARE_SIZE = 44 * 1024
+CHUNK_SIZE = 128
+PAGE_SIZE = 1024  # The bootloader erases a page when its first chunk is received
+MAX_RETRIES = 5
+
+
+def request(device, message, timeout):
+    """Sends the message and returns the response or None after the timeout."""
+    responses = queue.Queue()
+    device.command(message, responses.put, timeout=timeout)
+    try:
+        return responses.get(timeout=timeout + 0.5)
+    except queue.Empty:
+        return None
+
+
+def enter_bootloader(device, timeout=10):
+    """Resets the device until the bootloader responds. It waits only 1s for commands."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        info = request(device, requests.FirmwareInfoRequest(), 0.3)
+        if info is None:
+            continue
+        if info.get_app_version().startswith(BOOTLOADER_NAME):
+            return info
+        print(f"Current firmware: {info.get_app_version()}, resetting the device...")
+        request(device, requests.ResetDeviceRequest(), 0.3)
+    return None
+
+
+def upload(device, data, progress=lambda position: None):
+    """Uploads the firmware. A lost chunk is sent again, after a write error the whole page."""
+    position = 0
+    retries = 0
+    while position < len(data):
+        chunk = data[position:position + CHUNK_SIZE]
+        result = request(device, requests.UploadFirmwareRequest(chunk, position), 0.5)
+        if result:
+            position += len(chunk)
+            if position % PAGE_SIZE == 0:
+                retries = 0
+        else:
+            retries += 1
+            if retries > MAX_RETRIES:
+                return False
+            if result is False:
+                position -= position % PAGE_SIZE
+        progress(position)
+    return True
+
 
 def main():
     """Main function to handle firmware upload process."""
     if len(sys.argv) < 3:
-        print("Usage: python script.py <COM_PORT> <FIRMWARE_FILE>")
+        print("Usage: python firmware_uploader.py <COM_PORT> <FIRMWARE_FILE>")
         sys.exit(1)
 
     port_name, file_name = sys.argv[1], sys.argv[2]
-    device = DeviceClient()
-    device.connect(port_name)
 
-    # Send a reset command and wait for device to reset
-    device.command(requests.ResetDeviceRequest(), lambda _: None)
-
-    firmware_info = {}
-
-    def firmware_info_callback(info):
-        firmware_info['value'] = info
-
-    device.command(requests.FirmwareInfoRequest(), firmware_info_callback)
-
-    timeout = 3  # seconds
-    start_time = time.time()
-    while 'value' not in firmware_info and time.time() - start_time < timeout:
-        time.sleep(0.05)
-
-    if 'value' not in firmware_info:
-        print("Failed to retrieve firmware info.")
-        sys.exit(1)
-
-    print(f"Current Firmware Version: {firmware_info['value']}")
-
-    # Check bootloader mode
-    app_version = firmware_info['value'].get_app_version()
-    if app_version != "BootBS v1.0":
-        print("Device is not in bootloader mode. Please reset the device to enter bootloader mode.")
-        sys.exit(1)
-
-    # Read firmware file
+    # Check the file before the device is touched
     try:
         with open(file_name, 'rb') as file:
             data = file.read()
-    except Exception as e:
+    except OSError as e:
         print(f"Error reading firmware file: {e}")
         sys.exit(1)
+    if not 0 < len(data) <= MAX_FIRMWARE_SIZE:
+        print(f"Wrong firmware size: {len(data)} bytes, the maximum is {MAX_FIRMWARE_SIZE}")
+        sys.exit(1)
 
-    chunk_size = 128
-    total_chunks = (len(data) + chunk_size - 1) // chunk_size
+    device = DeviceClient()
+    device.connect(port_name)
+    try:
+        bootloader = enter_bootloader(device)
+        if bootloader is None:
+            print("The bootloader doesn't respond.")
+            sys.exit(1)
+        print(f"Bootloader: {bootloader}")
 
-    # Use tqdm progress bar
-    with tqdm(total=total_chunks, desc="Uploading", unit="chunk") as pbar:
-        for chunk in range(total_chunks):
-            start = chunk * chunk_size
-            end = min(start + chunk_size, len(data))
-            chunk_data = data[start:end]
-            upload_result = {}
+        with tqdm(total=len(data), desc="Uploading", unit="B", unit_scale=True) as pbar:
+            def progress(position):
+                pbar.n = position
+                pbar.refresh()
 
-            def upload_callback(res):
-                upload_result['done'] = res
+            success = upload(device, data, progress)
+    finally:
+        device.disconnect()
 
-            device.command(requests.UploadFirmwareRequest(chunk_data, start), upload_callback)
+    if not success:
+        print("Upload failed, the device stays in the bootloader. Run the upload again.")
+        sys.exit(1)
+    print("Upload finished.")
 
-            timeout = 5  # seconds
-            start_time = time.time()
-            while not upload_result.get('done'):
-                if time.time() - start_time > timeout:
-                    print(f"Timeout while uploading chunk {chunk + 1}")
-                    sys.exit(1)
-                time.sleep(0.05)
-
-            pbar.update(1)  # update progress bar
 
 if __name__ == "__main__":
     main()

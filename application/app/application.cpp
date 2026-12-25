@@ -1,6 +1,7 @@
 #include "application.h"
 #include "colors.h"
 #include "version.h"
+#include <algorithm>
 
 #pragma GCC push_options
 #pragma GCC optimize ("O0")
@@ -22,6 +23,14 @@ namespace SysConst {
     constexpr uint32_t kBlinkingIntervalMs = 500;
     constexpr uint32_t kMaxBrightnessWaitTimeMs = 5000;
     constexpr uint32_t kSimulationTimeout = 1000;
+
+    // Motor protection
+    constexpr uint32_t kDefaultMovementTimeoutS = 15;   // Used when the timeout is set to 0
+    constexpr uint8_t kMaxSensorFailures = 10;          // Consecutive failures before the motor is stopped
+    constexpr uint32_t kCalibrationDelayMs = 500;       // Time for the current to drop after the motor stops
+
+    // Settings are stored when there were no changes for this time
+    constexpr uint32_t kSaveSettingsDelayMs = 500;
 
     // Buffer sizes
     constexpr size_t kUartBufferSize = 200;
@@ -54,24 +63,36 @@ Application::Application(Bsp &bsp) : mBsp(bsp), mLeds(*mBsp.leds),
     mExpanders[1].setAddress(0x21);
     mExpanders[2].setAddress(0x20);
 
-    mCurrentSensors[0] = Adc121c(mBsp.i2cBusCurrent.get(), 0x55);
+    mCurrentSensors[0] = Adc121c(mBsp.i2cBusCurrent.get(), 0x5a);
     mCurrentSensors[1] = Adc121c(mBsp.i2cBusCurrent.get(), 0x55);
     mCurrentSensors[2] = Adc121c(mBsp.i2cBusCurrent.get(), 0x54);
     mCurrentSensors[3] = Adc121c(mBsp.i2cBusCurrent.get(), 0x52);
     mCurrentSensors[4] = Adc121c(mBsp.i2cBusCurrent.get(), 0x51);
     mCurrentSensors[5] = Adc121c(mBsp.i2cBusCurrent.get(), 0x50);
     
-    mChannels[0].setExpanderChannel(0);
+    mChannels[0].setExpanderChannel(1);
     mChannels[1].setExpanderChannel(0);
     mChannels[2].setExpanderChannel(1);
     mChannels[3].setExpanderChannel(0);
     mChannels[4].setExpanderChannel(1);
     mChannels[5].setExpanderChannel(0);
 
+    for(size_t i=0; i<Application::NO_CHANNELS/2; ++i) {
+        mExpanders[i].configure();
+        mExpanders[i].update();
+    }
+
     // Initialize application state
     loadSettings();
     setBrightness();
     mBsp.pwr_voltage->startConversion();
+
+    for(size_t i=0; i<Application::NO_CHANNELS; ++i) {
+        // A failure is handled in updateMonitoringData()
+        mCurrentSensors[i].calibrate();
+    }
+
+    mBsp.startWatchdog();
 }
 
 /**
@@ -89,6 +110,8 @@ bool waitForPushRelease(uint32_t time_ms, IGpio &pin, bool expectedState) {
 }
 
 void Application::spin() {
+    mBsp.feedWatchdog();
+
     // Get current time
     mState.mSystem.mUptime = getTime();
 
@@ -117,18 +140,11 @@ void Application::spin() {
         mState.mSwitches.mRudderSwitchState = getRudderSwitch();
         mState.mSwitches.mTestSwitchState = !mBsp.testSwitch->get();
     }
-    // Check if any button state changed
-    mState.mMovementTimings.buttons_changed = (prevLdgGear != mState.mSwitches.mLdgGearSwitchState)
-                                           || (prevRudder != mState.mSwitches.mRudderSwitchState) 
-                                           || (prevTest != mState.mSwitches.mTestSwitchState);
-
+    // Latched errors are cleared only by the switch which controls the channel
     for(size_t i=0; i<Application::NO_CHANNELS; ++i) {
-        if(mChannels[i].isRudder() && prevRudder != mState.mSwitches.mRudderSwitchState) {
-            mState.mMovementTimings.start_time[i] = mState.mSystem.mUptime;
-        }
-        if(!mChannels[i].isRudder() && prevLdgGear != mState.mSwitches.mLdgGearSwitchState) {
-            mState.mMovementTimings.start_time[i] = mState.mSystem.mUptime;
-        }
+        mState.mMovementTimings.switch_changed[i] = mChannels[i].isRudder()
+            ? prevRudder != mState.mSwitches.mRudderSwitchState
+            : prevLdgGear != mState.mSwitches.mLdgGearSwitchState;
     }
 
     mState.mDebugData.switch_read_time = getTime() - mState.mDebugData.expander_update_time - mState.mSystem.mUptime;
@@ -170,7 +186,7 @@ void Application::spin() {
     }
     mLeds.update();
 
-    mState.mSystem.mPowerVoltage = mBsp.pwr_voltage->readValue()*33/4096*9.11; //in mV
+    mState.mSystem.mPowerVoltage = mBsp.pwr_voltage->readValue() * (33.0f * 9.11f / 4096.0f) + 0.5f; //in 0.1V
     
     mState.mDebugData.led_update_time = getTime() - mState.mDebugData.expander_write_time - mState.mSystem.mUptime;
 
@@ -204,7 +220,7 @@ void Application::loadSettings() {
     if(!mChannelsSettings.load()) {
         LOG << "Failed to load channel settings, applying defaults\r\n";
         // Apply default settings if loading fails
-        for (int i =0; i < NO_CHANNELS; ++i) {
+        for (size_t i =0; i < NO_CHANNELS; ++i) {
             mState.mChannelSettings[i].enable = true;
             mState.mChannelSettings[i].rudder = false;
             mState.mChannelSettings[i].inverse_motor = false;
@@ -233,13 +249,57 @@ void Application::loadSettings() {
 }
 
 void Application::processStateRequests() {
-    if(mState.mActionRequest.mSaveSettings) {
-        mChannelsSettings.save();
+    if(mState.mActionRequest.mApplySettings) {
+        applySettings();
+    }
+
+    if(mState.mActionRequest.mDeviceReset) {
+        // The expanders keep their outputs during the reset
+        allRelaysOff();
+        if(mState.mActionRequest.mSaveSettings) {
+            mChannelsSettings.save();
+        }
+        mBsp.reset();
+    }
+
+    // Erasing the flash blocks the loop, so limit switches wouldn't be checked.
+    // Wait until all motors are stopped and there are no more changes.
+    if(mState.mActionRequest.mSaveSettings && !isAnyMotorDriving() &&
+       mState.mSystem.mUptime - mState.mActionRequest.mSettingsTime >= SysConst::kSaveSettingsDelayMs) {
+        if(!mChannelsSettings.save()) {
+            LOG << "Failed to save channel settings\r\n";
+        }
         mState.mActionRequest.mSaveSettings = false;
     }
-    
-    if(mState.mActionRequest.mDeviceReset) {
-        mBsp.reset();
+}
+
+void Application::applySettings() {
+    bool allApplied = true;
+    for(size_t i=0; i<NO_CHANNELS; ++i) {
+        if(!mState.mMovementTimings.driving[i] || !mState.mChannelSettings[i].enable) {
+            mChannels[i].updateSettings(mState.mChannelSettings[i]);
+        } else {
+            allApplied = false;
+        }
+    }
+    mState.mActionRequest.mApplySettings = !allApplied;
+}
+
+bool Application::isAnyMotorDriving() const {
+    for(size_t i=0; i<NO_CHANNELS; ++i) {
+        if(mState.mMovementTimings.driving[i]) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void Application::allRelaysOff() {
+    for(size_t i=0; i<NO_CHANNELS/2; ++i) {
+        // Try again in case of a single communication error
+        if(!mExpanders[i].configure()) {
+            mExpanders[i].configure();
+        }
     }
 }
 
@@ -268,16 +328,38 @@ void Application::updateExpanderState() {
 }
 
 void Application::updateMonitoringData() {
-    for(int i=0; i<NO_CHANNELS; ++i) {
-        float current = -1;
+    for(size_t i=0; i<NO_CHANNELS; ++i) {
+        State::MovementTimings &movement = mState.mMovementTimings;
+        const bool switchChanged = movement.switch_changed[i];
+
+        // Calibration missing since the start, repeat it when no current is flowing
+        if(!mCurrentSensors[i].isCalibrated() && !movement.driving[i] &&
+           mState.mSystem.mUptime - movement.stop_time[i] > SysConst::kCalibrationDelayMs &&
+           mCurrentSensors[i].calibrate()) {
+            mState.mErrors.clear(i, ChannelError::CURRENT_SENSOR_ERROR);
+        }
+
+        float current = 0;
         bool result = mCurrentSensors[i].read(current);
 
         if(!result) {
             mState.mErrors.set(i, ChannelWarning::ADC_COMMUNICATION_ERROR);
+            if(movement.sensor_failures[i] < SysConst::kMaxSensorFailures) {
+                movement.sensor_failures[i]++;
+            }
         } else {
+            movement.sensor_failures[i] = 0;
             mState.mErrors.clear(i, ChannelWarning::ADC_COMMUNICATION_ERROR);
             mState.mMonitoringData[i].timestamp = getTime();
-            mState.mMonitoringData[i].current = current*1000; //in mA
+            mState.mMonitoringData[i].current = std::min(current*1000, 65535.0f); //in mA
+        }
+
+        // Without the current reading there is no over current protection
+        if(!mCurrentSensors[i].isCalibrated() || movement.sensor_failures[i] >= SysConst::kMaxSensorFailures) {
+            mState.mErrors.set(i, ChannelError::CURRENT_SENSOR_ERROR);
+            mState.mMonitoringData[i].current = 0;
+        } else if(switchChanged) {
+            mState.mErrors.clear(i, ChannelError::CURRENT_SENSOR_ERROR);
         }
 
         mState.mMonitoringData[i].state = static_cast<uint8_t>(mChannels[i].getChannelState());
@@ -286,7 +368,7 @@ void Application::updateMonitoringData() {
 
         if(mState.mMonitoringData[i].current > mState.mChannelSettings[i].max_current_error_limit) {
             mState.mErrors.set(i, ChannelError::OVER_CURRENT_ERROR);
-        } else if(mState.mMovementTimings.buttons_changed){
+        } else if(switchChanged) {
             mState.mErrors.clear(i, ChannelError::OVER_CURRENT_ERROR);
         }
 
@@ -304,14 +386,13 @@ void Application::updateMonitoringData() {
 
         if(mState.mMonitoringData[i].switches == 3) {
             mState.mErrors.set(i, ChannelError::ENDSTOP_SHORT_CIRCUIT);
-        } else if(mState.mMovementTimings.buttons_changed) {
+        } else if(switchChanged) {
             mState.mErrors.clear(i, ChannelError::ENDSTOP_SHORT_CIRCUIT);
         }
 
-        if(mState.mSystem.mUptime - mState.mMovementTimings.start_time[i] > mState.mChannelSettings[i].timeout * 1000 && mState.mMonitoringData[i].state == static_cast<uint8_t>(GearState::MOVING)) {
-            mState.mErrors.set(i, ChannelWarning::MOVEMENT_TIMEOUT);
-        } else {
-            mState.mErrors.clear(i, ChannelWarning::MOVEMENT_TIMEOUT);
+        // Set in processChannels()
+        if(switchChanged) {
+            mState.mErrors.clear(i, ChannelError::MOVEMENT_TIMEOUT_ERROR);
         }
     }
 }
@@ -331,14 +412,39 @@ void Application::processChannels() {
 
         // Set motor state based on channel type (rudder vs landing gear)
         bool isRudder = mChannels[channel].isRudder();
+        bool direction = isRudder ? rudderSwitchState : ldgGearSwitchState;
+        bool driving = false;
+        State::MovementTimings &movement = mState.mMovementTimings;
+
         if(mState.mErrors.getChannelErrors(channel) != 0) {
             // In case of error disable motor
             mChannels[channel].disableMotor();
-        } else if (isRudder) {
-            mChannels[channel].setMotor(rudderSwitchState);
         } else {
-            mChannels[channel].setMotor(ldgGearSwitchState);
+            driving = mChannels[channel].setMotor(direction);
         }
+
+        if(driving) {
+            // Measure the time from the moment when the motor starts or changes direction
+            if(!movement.driving[channel] || movement.direction[channel] != direction) {
+                movement.start_time[channel] = mState.mSystem.mUptime;
+                movement.direction[channel] = direction;
+            }
+
+            uint32_t timeout = mState.mChannelSettings[channel].timeout;
+            if(timeout == 0) {
+                timeout = SysConst::kDefaultMovementTimeoutS;
+            }
+            if(mState.mSystem.mUptime - movement.start_time[channel] > timeout * 1000) {
+                // Latched until the switch controlling the channel is changed
+                mState.mErrors.set(channel, ChannelError::MOVEMENT_TIMEOUT_ERROR);
+                driving = mChannels[channel].disableMotor();
+            }
+        }
+
+        if(movement.driving[channel] && !driving) {
+            movement.stop_time[channel] = mState.mSystem.mUptime;
+        }
+        movement.driving[channel] = driving;
     }
 }
 
@@ -430,7 +536,7 @@ void Application::animateErrorsAndWarnings() {
         }
 
         // Ensure all other channels are OFF
-        for (int i = 0; i < NO_CHANNELS; ++i) {
+        for (size_t i = 0; i < NO_CHANNELS; ++i) {
             if (i != mState.mErrorsDisplay.channel) {
                 mLeds.setColor(i, Colors::BLACK);
             }

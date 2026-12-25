@@ -24,6 +24,12 @@ public:
 
     void reset();
 
+    /// @brief Starts the independent watchdog. It can't be stopped until the next reset.
+    void startWatchdog();
+
+    /// @brief Has to be called periodically, otherwise the watchdog resets the device.
+    void feedWatchdog();
+
     /// @brief Unique pointer to an I2C master interface.
     ///
     /// This pointer is used to manage the I2C bus.

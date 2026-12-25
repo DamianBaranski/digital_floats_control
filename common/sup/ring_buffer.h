@@ -76,8 +76,8 @@ public:
 
 private:
     T mBuffer[S]; ///< The buffer storing the elements.
-    T *mInPtr;    ///< Pointer to the position where the next element will be inserted.
-    T *mOutPtr;   ///< Pointer to the position of the next element to be removed.
+    T *volatile mInPtr;    ///< Pointer to the position where the next element will be inserted.
+    T *volatile mOutPtr;   ///< Pointer to the position of the next element to be removed.
 };
 
 template <typename T, std::size_t S>
@@ -98,7 +98,8 @@ bool RingBuffer<T, S>::push(const T &data)
 template <typename T, std::size_t S>
 bool RingBuffer<T, S>::push(const T *data, std::size_t len)
 {
-    if (len > capacity() - size())
+    // One slot always stays free, otherwise a full buffer would look empty
+    if (len > capacity() - 1 - size())
     {
         return false;
     }
@@ -123,7 +124,7 @@ T RingBuffer<T, S>::pop()
     {
         return T();
     }
-    T &result = *mOutPtr;
+    T result = *mOutPtr;
     mOutPtr = mBuffer + ((mOutPtr - mBuffer + 1) % S);
     return result;
 }

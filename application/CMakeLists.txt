@@ -45,6 +45,10 @@ add_custom_command(TARGET ${EXECUTABLE}
 add_custom_command(TARGET ${EXECUTABLE}
         POST_BUILD
         COMMAND arm-none-eabi-objcopy -O ihex ${EXECUTABLE} ${PROJECT_NAME}.hex
-        COMMAND arm-none-eabi-objcopy -O binary ${EXECUTABLE} ${PROJECT_NAME}.bin)
+        COMMAND arm-none-eabi-objcopy -O binary ${EXECUTABLE} ${PROJECT_NAME}.bin
+        # Size and checksum used by the bootloader to verify the uploaded image
+        COMMAND python3 ${CMAKE_SOURCE_DIR}/tools/sign_image.py ${PROJECT_NAME}.bin)
 
 add_dependencies(${EXECUTABLE} generate_version)
+
+add_subdirectory(utest)

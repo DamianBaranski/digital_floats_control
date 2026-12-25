@@ -40,7 +40,9 @@ struct State {
 
     struct ActionRequest {
         bool mDeviceReset;
-        bool mSaveSettings;
+        bool mSaveSettings;       /**< Settings changed, waiting to be stored in flash */
+        bool mApplySettings;      /**< Settings changed, waiting to be applied to the channels */
+        uint32_t mSettingsTime;   /**< Timestamp of the last settings change */
     } mActionRequest;
 
     struct debugData {
@@ -62,8 +64,12 @@ struct State {
     } mMonitoringData[6];
 
     struct MovementTimings {
-        bool buttons_changed; /**< Flag indicating if buttons changed since last check */
+        bool switch_changed[6];      /**< The switch controlling the channel changed since last check */
+        bool driving[6];             /**< Motor is powered */
+        bool direction[6];           /**< Direction of the last movement */
         uint32_t start_time[6];      /**< Timestamp when movement started */
+        uint32_t stop_time[6];       /**< Timestamp when the motor was switched off */
+        uint8_t sensor_failures[6];  /**< Number of consecutive failed current readings */
     } mMovementTimings;
 
     struct ErrorsDisplay {

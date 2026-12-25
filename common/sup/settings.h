@@ -2,10 +2,11 @@
 #define SETTINGS_H
 
 #include "iflash.h"
+#include "crc.h"
+#include <cstring>
 
 /// @brief A template class for managing settings stored in flash memory.
 /// @tparam T The type of the settings data to be managed.
-/// @todo Add calculation and checking CRC
 template <typename T>
 class Settings
 {
@@ -50,8 +51,17 @@ bool Settings<T>::load() {
     if(!mFlash.read(mAddress, reinterpret_cast<uint8_t*>(&data), sizeof(data))) {
         return false;
     }
-    if(data.crc != 0) {
-        return false;
+    const uint8_t *raw = reinterpret_cast<const uint8_t*>(&data.data);
+    if(data.crc != Crc::crc16(raw, sizeof(T))) {
+        // Older firmware always stored 0 as the CRC. Accept it, unless the whole
+        // content is zero (memory not responding). The next save adds the CRC.
+        bool allZero = true;
+        for(size_t i = 0; i < sizeof(T); i++) {
+            allZero = allZero && raw[i] == 0;
+        }
+        if(data.crc != 0 || allZero) {
+            return false;
+        }
     }
 
     memcpy(&mData, &data.data, sizeof(T));
@@ -61,8 +71,8 @@ bool Settings<T>::load() {
 template <typename T>
 bool Settings<T>::save() {
     SettingsData data = {};
-    data.crc = 0;
-    memcpy(data.data,mData, sizeof(T));
+    memcpy(&data.data, &mData, sizeof(T));
+    data.crc = Crc::crc16(reinterpret_cast<const uint8_t*>(&data.data), sizeof(T));
     // Erase necessary sectors before writing
     if(!mFlash.erase(mAddress, sizeof(data)/mFlash.getSectorSize()+1)) {
         return false;

@@ -2,6 +2,7 @@
 #define PROTOCOL_H
 
 #include "base64.h"
+#include "crc.h"
 #include <cstdint>
 #include <functional>
 #include <cstring>
@@ -28,8 +29,8 @@
 /// |--------|-----------|-------------------------------------------------|
 /// | cmd    | char      | Command identifier (1 byte)                     |
 /// | len    | uint8_t   | Length of the data field (1 byte)               |
+/// | crc    | uint16_t  | CRC-16/CCITT-FALSE of cmd, len and data, little-endian |
 /// | data   | InType/OutType | Payload data of variable size              |
-/// | crc    | uint16_t  | CRC checksum of the entire frame (2 bytes)      |
 ///
 /// - **cmd**: Identifies the command to be executed.
 /// - **len**: Specifies the length of the payload data.
@@ -74,6 +75,8 @@ private:
         char cmd;                                                                            ///< Command identifier
         std::function<bool(const uint8_t &inData, uint8_t &outData, size_t &outDataLen)> fnc; ///< Function to execute for the command
     };
+
+    static constexpr size_t cHeaderSize = 4; ///< Size of the cmd, len and crc fields
 
     CmdFnc mFncPtr[N] = {}; ///< Array of registered command functions
 
@@ -129,12 +132,13 @@ private:
     /// @brief Calculates the CRC checksum for the given input data.
     ///
     /// This method calculates the CRC checksum for the input data to verify its integrity.
-    /// Currently, this method is a placeholder and does not perform actual CRC calculations.
+    /// The CRC covers the cmd, len and data fields.
     ///
-    /// @param inData The input data for which the CRC will be calculated.
-    /// @param crc The calculated CRC value.
-    /// @return true if the CRC was calculated successfully.
-    bool calculateCRC(const InData &inData, uint16_t &crc);
+    /// @param frame The frame (InData or OutData) for which the CRC will be calculated.
+    /// @param dataLen The number of payload bytes.
+    /// @return The calculated CRC value.
+    template <typename Frame>
+    static uint16_t calculateCRC(const Frame &frame, size_t dataLen);
 
     /// @brief Finds and executes the command function corresponding to the command in the input data.
     ///
@@ -185,10 +189,11 @@ bool Protocol<BuffSize, N>::process(const char *instr, char *outstr, size_t outl
         return false;
     }
 
-    if (Base64::encodedSize(outDataLen) >= outlen)
+    if (outDataLen > BuffSize || Base64::encodedSize(outDataLen + cHeaderSize) > outlen)
     {
         return false;
     }
+    outData.crc = calculateCRC(outData, outDataLen);
 
     return encodeOutput(outData, outstr, outDataLen);
 }
@@ -199,29 +204,33 @@ bool Protocol<BuffSize, N>::decodeInput(const char *instr, InData &inData)
     size_t decodedLen = 0;
     size_t expectedLen = Base64::decodedSize(instr);
 
-    if (expectedLen >= sizeof(InData))
+    if (expectedLen < cHeaderSize || expectedLen > sizeof(InData))
     {
         return false;
     }
 
-    Base64::decode(instr, reinterpret_cast<uint8_t *>(&inData), &decodedLen);
-    return (decodedLen == expectedLen);
+    if (!Base64::decode(instr, reinterpret_cast<uint8_t *>(&inData), &decodedLen) || decodedLen != expectedLen)
+    {
+        return false;
+    }
+
+    size_t dataLen = decodedLen - cHeaderSize;
+    return inData.len == dataLen && inData.crc == calculateCRC(inData, dataLen);
 }
 
 template <size_t BuffSize, size_t N>
 bool Protocol<BuffSize, N>::encodeOutput(const OutData &outData, char *outstr, size_t outlen)
 {
-    Base64::encode(reinterpret_cast<const uint8_t *>(&outData), outlen+sizeof(OutData)-sizeof(OutData::data), outstr);
+    Base64::encode(reinterpret_cast<const uint8_t *>(&outData), outlen + cHeaderSize, outstr);
     return true;
 }
 
 template <size_t BuffSize, size_t N>
-bool Protocol<BuffSize, N>::calculateCRC(const InData &inData, uint16_t &crc)
+template <typename Frame>
+uint16_t Protocol<BuffSize, N>::calculateCRC(const Frame &frame, size_t dataLen)
 {
-    // Implement CRC calculation here if needed
-    // For now, we'll leave this as a placeholder that always returns true
-    crc = 0;
-    return true;
+    const uint8_t header[] = {static_cast<uint8_t>(frame.cmd), frame.len};
+    return Crc::crc16(frame.data, dataLen, Crc::crc16(header, sizeof(header)));
 }
 
 template <size_t BuffSize, size_t N>
@@ -238,7 +247,6 @@ bool Protocol<BuffSize, N>::findAndExecuteCommand(const InData &inData, OutData 
 
             if (result)
             {
-                memcpy(outData.data, &outType, outDataLen);
                 outData.cmd = inData.cmd;
                 outData.len = static_cast<uint8_t>(outDataLen);
                 return true;

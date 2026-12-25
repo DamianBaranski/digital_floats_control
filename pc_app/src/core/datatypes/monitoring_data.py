@@ -27,7 +27,7 @@ class MonitoringData:
     def fromByteArray(self, data):
         try:
             # Unpack the byte array into individual fields
-            unpacked_data = struct.unpack('<IhBBB', data)
+            unpacked_data = struct.unpack('<IHBBB', data)
             timestamp = unpacked_data[0]  # Timestamp in milliseconds
             current = unpacked_data[1] * 0.001  # Convert current from mA to A
             channel = unpacked_data[2]  # Channel number from the byte

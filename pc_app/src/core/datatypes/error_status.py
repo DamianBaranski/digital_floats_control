@@ -6,6 +6,8 @@ class ChannelError(Enum):
     RELAY_COMMUNICATION_ERROR = 0
     ENDSTOP_SHORT_CIRCUIT = 1
     OVER_CURRENT_ERROR = 2
+    MOVEMENT_TIMEOUT_ERROR = 3
+    CURRENT_SENSOR_ERROR = 4
 
 
 class ChannelWarning(Enum):
