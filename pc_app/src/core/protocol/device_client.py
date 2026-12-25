@@ -1,6 +1,8 @@
 import serial
 import serial.tools.list_ports
 import threading
+from collections import deque
+from datetime import datetime
 import time
 import logging
 import glob
@@ -24,7 +26,11 @@ class DeviceClient:
         self._dispatch = dispatch or (lambda deliver: deliver())
         self._rx_buffer = b''
         self.serial = None
-        self.logs: List[str] = []
+        self.logs = deque(maxlen=2000)  # (time, text)
+        self._log_count = 0
+        self._log_lock = threading.Lock()
+        self.busy = False  # Set during the firmware update, no other commands should be sent
+        self.last_response_time = 0.0
         self.subscriptions: List[Tuple[BaseProtocolMessage, Callable]] = []
         self.commands: 'queue.Queue[Tuple[BaseProtocolMessage, Callable, float]]' = queue.Queue()
         self._stop_flag = threading.Event()
@@ -76,8 +82,16 @@ class DeviceClient:
         self._wake_flag.set()
 
     def _add_logs(self, log_line: str):
-        self.logs.append(log_line)
+        with self._log_lock:
+            self.logs.append((datetime.now(), log_line.split('LOG:', 1)[-1].strip()))
+            self._log_count += 1
         logger.info(f"Device log: {log_line}")
+
+    def getLogs(self, start: int = 0):
+        """Returns the number of the next message and the messages stored since the start number."""
+        with self._log_lock:
+            new = min(self._log_count - start, len(self.logs))
+            return self._log_count, list(self.logs)[len(self.logs) - new:]
 
     def connect(self, port: str, baudrate: int = 115200, timeout: float = 0.1):
         if self.serial and self.serial.is_open:
@@ -94,6 +108,7 @@ class DeviceClient:
         
         self.serial = serial.Serial(actual_port, baudrate=baudrate, timeout=timeout)
 
+        self.last_response_time = time.monotonic()
         if self.serial.is_open:
             self.thread = threading.Thread(target=self._thread_fn, daemon=True)  # recreate thread
             self.thread.start()
@@ -131,6 +146,8 @@ class DeviceClient:
 
             # Handle subscriptions
             for message, callback in list(self.subscriptions):
+                if self._stop_flag.is_set():
+                    break
                 self._handle_message(message, callback)
 
             # Handle one-time commands
@@ -149,6 +166,12 @@ class DeviceClient:
             msg = message.send_request()
             self.serial.write(msg)
             self._await_response(message, callback, timeout)
+        except OSError as e:
+            # serial.SerialException too, for example the USB cable was unplugged
+            if not self._stop_flag.is_set():
+                logger.error(f"Connection lost: {e}")
+                self._stop_flag.set()
+                self.serial.close()
         except Exception as e:
             logger.warning(f"Error during message handling: {e}")
 
@@ -187,6 +210,7 @@ class DeviceClient:
             if not message.matches_response(frame):
                 logger.warning(f"Ignored response to another request: {frame.cmd}")
                 continue
+            self.last_response_time = time.monotonic()
 
             try:
                 parsed = message.parse_response(line)

@@ -1,6 +1,5 @@
 import tkinter as tk
 from tkinter import ttk
-from core.protocol import requests
 from core.datatypes.error_status import ChannelError, ChannelWarning, SystemWarning
 from ui.theme import DARK_BG, DARKER_BG, BORDER_COLOR, TEXT_COLOR, SECONDARY_TEXT, SUCCESS, ERROR, FONT, HEADER_FONT, SECTION_FONT
 
@@ -26,7 +25,8 @@ class ChannelErrorStatusPanel(tk.Frame):
             lambda e: canvas.configure(scrollregion=canvas.bbox("all"))
         )
         
-        canvas.create_window((0, 0), window=scrollable_frame, anchor="nw")
+        window = canvas.create_window((0, 0), window=scrollable_frame, anchor="nw")
+        canvas.bind("<Configure>", lambda e: canvas.itemconfig(window, width=e.width))
         canvas.configure(yscrollcommand=scrollbar.set)
         
         canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=10, pady=10)
@@ -98,28 +98,10 @@ class ChannelErrorStatusPanel(tk.Frame):
             label.pack(fill=tk.X, padx=10, pady=5)
             self.system_warning_labels[warning] = label
         
-        # Refresh button
-        button_frame = tk.Frame(scrollable_frame, bg=DARK_BG)
-        button_frame.pack(fill=tk.X, padx=10, pady=10)
-        
-        refresh_btn = tk.Button(button_frame, text="Refresh", command=self.loadErrorStatus,
-                               bg=DARKER_BG, fg=TEXT_COLOR, font=FONT,
-                               activebackground=BORDER_COLOR, activeforeground=TEXT_COLOR)
-        refresh_btn.pack(side=tk.LEFT, padx=5)
-        
-    def loadErrorStatus(self):
-        """Load error status from device."""
-        if not self.device_client or not self.device_client.isConnected():
-            return
-        
-        def callback(error_status):
-            if error_status:
-                self.error_status = error_status
-                self.updateDisplay()
-                print("Error status loaded:", error_status)
-        
-        self.device_client.command(requests.ErrorStatusRequest(), callback)
-    
+    def updateErrorStatus(self, error_status):
+        self.error_status = error_status
+        self.updateDisplay()
+
     def updateDisplay(self):
         """Update the display with current error status."""
         if not self.error_status:

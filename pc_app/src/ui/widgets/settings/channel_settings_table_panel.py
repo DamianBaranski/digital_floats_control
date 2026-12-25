@@ -1,6 +1,6 @@
 import tkinter as tk
 from tkinter import ttk, messagebox
-from src.core.datatypes.channel_settings import ChannelSettings
+from core.datatypes.channel_settings import ChannelSettings
 from ui.theme import DARK_BG, DARKER_BG, BORDER_COLOR, TEXT_COLOR, FONT
 
 
@@ -53,7 +53,7 @@ class ChannelSettingsTablePanel(tk.Frame):
 
         # Set font for all children widgets (including headings and cells)
         style = ttk.Style()
-        style.configure("Treeview", font=self.compact_font, rowheight=12)
+        style.configure("Treeview", font=self.compact_font, rowheight=20)
         style.configure("Treeview.Heading", font=self.compact_font)
 
         # Add tooltips for column headers (fixed)
@@ -123,10 +123,10 @@ class ChannelSettingsTablePanel(tk.Frame):
         """Display instructions for editing and dragging items."""
         instruction_message = (
             "Instructions:\n"
-            "- Double-click a row to edit the settings.\n"
-            "- Click and drag a row to reorder.\n"
-            "- Use the scrollbars to navigate.\n"
-            "- Hover over column headers for full names."
+            "- Settings are loaded from the device after the connection.\n"
+            "- Click Edit to change the settings of a channel. Hover over a name for its description.\n"
+            "- Click Save to store all channels in the device.\n"
+            "- The device applies the changes when the motor of the channel is stopped."
         )
         messagebox.showinfo("Instructions", instruction_message)
 
@@ -201,7 +201,6 @@ class ChannelSettingsTablePanel(tk.Frame):
             self.channel_settings_list.append(settings)
         
     def setData(self, row, channelSettings):
-        print("Set data:", row)
         if 0 <= row < len(self.channel_settings_list):
             self.channel_settings_list[row] = channelSettings
         else:
@@ -243,11 +242,11 @@ class EditDialog:
         self.tooltips = {
             'channel': 'Channel number',
             'enable': 'Enable/disable this channel',
-            'bridge': 'Enable bridge mode for motor control',
+            'bridge': 'Bridge mode, stored but not used by the current firmware',
             'inverse_motor': 'Invert the motor direction',
             'inverse_up_limit_switch': 'Invert the up limit switch logic',
             'inverse_down_limit_switch': 'Invert the down limit switch logic',
-            'inverse_limit_switch': 'Invert both limit switches logic',
+            'inverse_limit_switch': 'Swap the up and the down limit switch',
             'rudder': 'Configure channel as rudder control',
             'bridge_channel': 'Channel number for bridge mode',
             'timeout': 'Movement timeout in seconds, the motor is stopped after it (0 = default 15s)',

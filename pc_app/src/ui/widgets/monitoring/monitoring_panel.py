@@ -1,19 +1,13 @@
 import tkinter as tk
 from tkinter import ttk
-from core.protocol import requests
 from core.datatypes.monitoring_data import MonitoringData
 from ui.theme import DARK_BG, DARKER_BG, BORDER_COLOR, TEXT_COLOR, SECONDARY_TEXT, SUCCESS, ERROR, FONT, HEADER_FONT, SECTION_FONT
-import time
 
 class MonitoringPanel(tk.Frame):
     def __init__(self, parent, device_client=None):
         tk.Frame.__init__(self, parent, bg=DARK_BG)
         self.device_client = device_client
         self.monitoring_data = {}  # Store monitoring data for each channel
-        self.data_ready = [True, True, True, True, True, True]
-        self.data_request_time = time.time()
-        self.timeout = 60
-        self.voltage = None  # Store voltage from StatusData
         self.create_widgets()
 
     def create_widgets(self):
@@ -31,7 +25,8 @@ class MonitoringPanel(tk.Frame):
             lambda e: canvas.configure(scrollregion=canvas.bbox("all"))
         )
         
-        canvas.create_window((0, 0), window=scrollable_frame, anchor="nw")
+        window = canvas.create_window((0, 0), window=scrollable_frame, anchor="nw")
+        canvas.bind("<Configure>", lambda e: canvas.itemconfig(window, width=e.width))
         canvas.configure(yscrollcommand=scrollbar.set)
         
         canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=10, pady=10)
@@ -106,63 +101,16 @@ class MonitoringPanel(tk.Frame):
                                      bg=DARK_BG, fg=TEXT_COLOR, font=(FONT[0], FONT[1], 'bold'))
         self.voltage_label.pack(fill=tk.X, padx=10, pady=10)
         
-        # Refresh button
-        button_frame = tk.Frame(scrollable_frame, bg=DARK_BG)
-        button_frame.pack(fill=tk.X, padx=10, pady=10)
-        
-        refresh_btn = tk.Button(button_frame, text="Refresh", command=self.loadMonitoringData,
-                               bg=DARKER_BG, fg=TEXT_COLOR, font=FONT,
-                               activebackground=BORDER_COLOR, activeforeground=TEXT_COLOR)
-        refresh_btn.pack(side=tk.LEFT, padx=5)
-    
-    def update(self):
-        if not self.device_client or not self.device_client.isConnected():
-            return
-            
-        if all(self.data_ready) or self.data_request_time + self.timeout < time.time():
-            self.data_request_time = time.time()
-            self.data_ready = [False] * len(self.data_ready)
-            
-            # First, request StatusData to get voltage (one request for all channels)
-            self.device_client.command(requests.StatusDataRequest(), self._status_data_callback)
-            
-            # Then request monitoring data for all 6 channels
-            for i in range(6):
-                self.device_client.command(requests.MonitoringDataRequest(i), 
-                                         lambda data, idx=i: self._update_callback(data, idx))
+    def updateMonitoringData(self, data):
+        self.monitoring_data[data.get('channel')] = data
+        self.updateDisplay()
 
-    def _update_callback(self, data, idx):
-        if data:
-            # Store monitoring data
-            self.monitoring_data[idx] = data
-            self.data_ready[idx] = True
-            # Update display immediately when data is received
-            self.updateDisplay()
-    
-    def _status_data_callback(self, status_data):
-        """Callback for StatusData to get voltage (one request for all channels)."""
-        if status_data:
-            voltage = status_data.get_power_voltage()
-            if voltage is not None:
-                self.voltage = voltage
-                # Update voltage display
-                self.voltage_label.config(text=f"Voltage: {voltage:.1f} V", fg=SUCCESS if voltage >= 10.0 else ERROR)
-    
-    def loadMonitoringData(self):
-        """Load monitoring data for all channels."""
-        if not self.device_client or not self.device_client.isConnected():
-            return
-        
-        self.data_ready = [False] * 6
-        
-        # First, request StatusData to get voltage (one request for all channels)
-        self.device_client.command(requests.StatusDataRequest(), self._status_data_callback)
-        
-        # Then request monitoring data for all 6 channels
-        for i in range(6):
-            self.device_client.command(requests.MonitoringDataRequest(i), 
-                                     lambda data, idx=i: self._update_callback(data, idx))
-    
+    def updateStatusData(self, status_data):
+        """Voltage is common for all channels."""
+        voltage = status_data.get_power_voltage()
+        if voltage is not None:
+            self.voltage_label.config(text=f"Voltage: {voltage:.1f} V", fg=SUCCESS if voltage >= 10.0 else ERROR)
+
     def updateDisplay(self):
         """Update the display with current monitoring data."""
         # Update each channel's display

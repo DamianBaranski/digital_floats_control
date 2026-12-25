@@ -5,22 +5,16 @@ import json
 from datetime import datetime
 from ui.theme import DARK_BG, DARKER_BG, BORDER_COLOR, TEXT_COLOR, SECONDARY_TEXT, SUCCESS, ERROR, FONT, HEADER_FONT
 
-MOCK_DATA = [
-    ["FL", "Deploy", "2025-05-07 12:00", "2025-05-07 12:00", 1.5, "Success"],
-    ["FR", "Retract", "2025-05-07 12:01", "2025-05-07 12:01", 1.6, "Success"],
-    ["RR", "Deploy", "2025-05-07 12:02", "2025-05-07 12:02", 1.4, "Timeout"],
-    ["RUDDER", "Test Left", "2025-05-07 12:03", "2025-05-07 12:03", 0.9, "Success"],
-    ["FL", "Retract", "2025-05-07 12:04", "2025-05-07 12:04", 1.7, "Failure"],
-    ["FR", "Deploy", "2025-05-07 12:05", "2025-05-07 12:05", 1.2, "Warning"],
-]
-
 COLUMNS = ["Component", "Action", "Start Time", "End Time", "Duration (s)", "Status"]
 
 class LogTablePanel(tk.Frame):
+    """History of movements since the application was started."""
+    MAX_ROWS = 1000
+
     def __init__(self, parent):
         super().__init__(parent, bg=DARK_BG)
-        self.data = MOCK_DATA.copy()
-        self.filtered_data = self.data.copy()
+        self.data = []
+        self.filtered_data = []
         self.create_widgets()
         self.populate_table(self.filtered_data)
 
@@ -56,17 +50,20 @@ class LogTablePanel(tk.Frame):
         for col in COLUMNS:
             self.tree.heading(col, text=col, command=lambda c=col: self.sort_by(c, False))
             self.tree.column(col, anchor="center", width=110)
-        self.tree.pack(fill="both", expand=True, padx=5, pady=2)
-
-        # Scrollbar
         scrollbar = ttk.Scrollbar(self, orient="vertical", command=self.tree.yview)
         self.tree.configure(yscrollcommand=scrollbar.set)
         scrollbar.pack(side="right", fill="y")
+        self.tree.pack(fill="both", expand=True, padx=5, pady=2)
+
+    def add_movement(self, movement):
+        self.data.append(list(movement))
+        del self.data[:-self.MAX_ROWS]
+        self.on_search()
 
     def populate_table(self, data):
         for row in self.tree.get_children():
             self.tree.delete(row)
-        for row in data[-50:]:  # Show last 50
+        for row in data:
             tag = self.get_row_tag(row)
             # No wrapping, just display as is
             self.tree.insert("", "end", values=row, tags=(tag,))
@@ -98,8 +95,8 @@ class LogTablePanel(tk.Frame):
                 return float(row[col_idx])
             if col in ["Start Time", "End Time"]:
                 try:
-                    return datetime.strptime(row[col_idx], "%Y-%m-%d %H:%M")
-                except:
+                    return datetime.strptime(row[col_idx], "%Y-%m-%d %H:%M:%S")
+                except ValueError:
                     return row[col_idx]
             return row[col_idx]
         self.filtered_data.sort(key=sort_key, reverse=descending)

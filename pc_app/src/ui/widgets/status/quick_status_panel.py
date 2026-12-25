@@ -1,18 +1,25 @@
 from ui.theme import DARK_BG, DARKER_BG, BORDER_COLOR, TEXT_COLOR, SECONDARY_TEXT, SUCCESS, ERROR, FONT, HEADER_FONT, SECTION_FONT, ACCENT
 from ui.widgets.base.tooltip import Tooltip
 from core.protocol import requests
+from core.datatypes.remote_control_data import RemoteControlData
+from ui.widgets.status.firmware_update_dialog import FirmwareUpdateDialog
 
 import tkinter as tk
-from tkinter import ttk
-import datetime
+from tkinter import messagebox, ttk
 
 class QuickStatusPanel(tk.Frame):
+    REMOTE_INTERVAL_MS = 300  # The device stops the remote control after 1s without a message
+
     def __init__(self, parent, device_client=None, status_panel=None):
         super().__init__(parent, bg=DARK_BG)
         self.configure(bg=DARK_BG)
         self.device_client = device_client
         self.status_panel = status_panel
+        self.last_status = None
+        self.remote_enabled = False
+        self._remote_after_id = None
         self.create_widgets()
+        self.setConnected(False)
 
     def create_widgets(self):
         # Title at the top
@@ -47,12 +54,13 @@ class QuickStatusPanel(tk.Frame):
 
         # Section: Controls
         ctrl_frame = self.section_frame("Controls", "Provides control buttons for system operations including reset, remote control mode, and firmware updates.")
-        self.reset_btn = tk.Button(ctrl_frame, text="System Reset", bg=DARKER_BG, fg=TEXT_COLOR, activebackground=SUCCESS, relief=tk.RAISED, font=FONT, borderwidth=1, highlightthickness=0, command=self.mock_reset)
+        self.reset_btn = tk.Button(ctrl_frame, text="System Reset", bg=DARKER_BG, fg=TEXT_COLOR, activebackground=SUCCESS, relief=tk.RAISED, font=FONT, borderwidth=1, highlightthickness=0, command=self.reset_device)
         self.reset_btn.grid(row=0, column=0, sticky="ew", pady=4, columnspan=3)
         self.remote_btn = tk.Button(ctrl_frame, text="Enable Remote Control Mode", bg=DARKER_BG, fg=TEXT_COLOR, activebackground=ACCENT, relief=tk.RAISED, font=FONT, borderwidth=1, highlightthickness=0, command=self.toggle_remote_mode)
         self.remote_btn.grid(row=1, column=0, sticky="ew", pady=4, columnspan=3)
         self.fw_update_btn = tk.Button(ctrl_frame, text="Firmware Update", bg=DARKER_BG, fg=TEXT_COLOR, activebackground=ACCENT, relief=tk.RAISED, font=FONT, borderwidth=1, highlightthickness=0, command=self.open_fw_update_popup)
         self.fw_update_btn.grid(row=2, column=0, sticky="ew", pady=4, columnspan=3)
+        self.create_remote_controls(ctrl_frame)
         ctrl_frame.pack(fill="x", padx=10, pady=(15, 10))
 
         # Make responsive
@@ -61,9 +69,6 @@ class QuickStatusPanel(tk.Frame):
             frame.columnconfigure(1, weight=1)
             frame.columnconfigure(2, weight=2)
         self.pack_propagate(False)
-
-        # State for remote control mode
-        self.remote_enabled = False
 
     def section_frame(self, title, tooltip_text=None):
         frame = tk.Frame(self, bg=DARK_BG)
@@ -102,52 +107,96 @@ class QuickStatusPanel(tk.Frame):
         label2.grid(row=row, column=2, sticky="e", padx=5, pady=pady)
         return label2, bar
 
-    def mock_update(self):
-        # This would be replaced with real data updates via loadStatusData()
-        # Status data is now loaded from device protocol
-        pass
+    def create_remote_controls(self, parent):
+        """Switches used instead of the real ones in the remote control mode."""
+        self.remote_gear = tk.BooleanVar()    # The same meaning as in StatusData: True = DOWN
+        self.remote_rudder = tk.BooleanVar()
+        self.remote_test = False
+        self.remote_frame = tk.Frame(parent, bg=DARK_BG)
+        style = dict(bg=DARKER_BG, fg=TEXT_COLOR, selectcolor=ACCENT, activebackground=BORDER_COLOR,
+                     activeforeground=TEXT_COLOR, indicatoron=False, font=FONT)
+        for row, (name, variable) in enumerate((("Gear", self.remote_gear), ("Rudder", self.remote_rudder))):
+            tk.Label(self.remote_frame, text=name, bg=DARK_BG, fg=TEXT_COLOR, font=FONT).grid(row=row, column=0, sticky="w")
+            for column, (text, value) in enumerate((("UP", False), ("DOWN", True)), start=1):
+                tk.Radiobutton(self.remote_frame, text=text, variable=variable, value=value, width=8,
+                               **style).grid(row=row, column=column, sticky="ew", padx=2, pady=2)
+        test = tk.Button(self.remote_frame, text="Test (hold)", bg=DARKER_BG, fg=TEXT_COLOR, font=FONT,
+                         activebackground=ACCENT, activeforeground=TEXT_COLOR)
+        test.bind("<ButtonPress-1>", lambda e: self._set_remote_test(True))
+        test.bind("<ButtonRelease-1>", lambda e: self._set_remote_test(False))
+        test.grid(row=0, column=3, rowspan=2, sticky="nsew", padx=(10, 2), pady=2)
 
-    def mock_reset(self):
-        # Reset functionality would be handled via device protocol
-        pass
+    def _set_remote_test(self, pressed):
+        self.remote_test = pressed
+
+    def setConnected(self, connected):
+        """Updates the controls after the connection is opened or closed."""
+        if not connected:
+            self.stop_remote_mode()
+            self.last_status = None
+        state = "normal" if connected else "disabled"
+        for button in (self.reset_btn, self.remote_btn, self.fw_update_btn):
+            button.config(state=state)
+
+    def reset_device(self):
+        if messagebox.askokcancel("System Reset", "Reset the device? All motors stop and then follow the switches again."):
+            self.stop_remote_mode()
+            self.device_client.command(requests.ResetDeviceRequest(), lambda result: None, timeout=0.5)
 
     def toggle_remote_mode(self):
-        self.remote_enabled = not self.remote_enabled
         if self.remote_enabled:
-            self.remote_mode.config(text="ON", fg=SUCCESS)
-            self.remote_btn.config(text="Disable Remote Control Mode", bg=ACCENT)
-        else:
-            self.remote_mode.config(text="OFF", fg=ERROR)
-            self.remote_btn.config(text="Enable Remote Control Mode", bg=DARKER_BG)
+            if messagebox.askokcancel("Remote Control", "The device will follow its own switches again. "
+                                      "The gear moves if they are in another position."):
+                self.stop_remote_mode()
+            return
+
+        if self.last_status is None:
+            messagebox.showwarning("Remote Control", "The position of the switches is not known yet.")
+            return
+        if not messagebox.askokcancel("Remote Control", "The gear and the rudder will be moved from this application "
+                                      "and the switches of the device will be ignored.\n\n"
+                                      "Make sure that nobody is close to the moving parts."):
+            return
+        # The dialog could be open for a long time
+        if self.last_status is None or self.device_client.busy or not self.device_client.isConnected():
+            return
+        # Start with the current position, so nothing moves until a switch is changed
+        self.remote_gear.set(bool(self.last_status.get_ldg_gear_switch()))
+        self.remote_rudder.set(bool(self.last_status.get_rudder_switch()))
+        self.remote_test = False
+        self.remote_enabled = True
+        self.remote_mode.config(text="ON", fg=SUCCESS)
+        self.remote_btn.config(text="Disable Remote Control Mode", bg=ACCENT)
+        self.remote_frame.grid(row=3, column=0, columnspan=3, sticky="ew", pady=4)
+        self._send_remote_control()
+
+    def stop_remote_mode(self):
+        """Stops sending the state, the device returns to its own switches after 1s."""
+        if self._remote_after_id:
+            self.after_cancel(self._remote_after_id)
+            self._remote_after_id = None
+        self.remote_enabled = False
+        self.remote_mode.config(text="OFF", fg=ERROR)
+        self.remote_btn.config(text="Enable Remote Control Mode", bg=DARKER_BG)
+        self.remote_frame.grid_forget()
+
+    def _send_remote_control(self):
+        data = RemoteControlData(int(self.remote_gear.get()), int(self.remote_rudder.get()), int(self.remote_test))
+        self.device_client.command(requests.RemoteControlRequest(data), lambda result: None, timeout=0.3)
+        self._remote_after_id = self.after(self.REMOTE_INTERVAL_MS, self._send_remote_control)
+
+    def destroy(self):
+        if self._remote_after_id:
+            self.after_cancel(self._remote_after_id)
+            self._remote_after_id = None
+        super().destroy()
 
     def open_fw_update_popup(self):
-        popup = tk.Toplevel(self)
-        popup.title("Firmware Update")
-        popup.configure(bg=DARK_BG)
-        tk.Label(popup, text="Release:", bg=DARK_BG, fg=TEXT_COLOR).pack(padx=10, pady=(10, 2), anchor="w")
-        release_var = tk.StringVar(value="v1.2.3")
-        option_var = tk.StringVar(value="Newest")
-        option_menu = tk.OptionMenu(popup, option_var, "Newest", "Other")
-        option_menu.config(bg=DARKER_BG, fg=TEXT_COLOR, highlightthickness=0, activebackground=ACCENT)
-        option_menu.pack(padx=10, pady=2, fill="x")
-        entry = tk.Entry(popup, textvariable=release_var, bg=DARKER_BG, fg=SECONDARY_TEXT, insertbackground=TEXT_COLOR, state="disabled")
-        entry.pack(padx=10, pady=2, fill="x")
-        btn_frame = tk.Frame(popup, bg=DARK_BG)
-        btn_frame.pack(padx=10, pady=10, fill="x")
-        def on_option_change(*args):
-            if option_var.get() == "Other":
-                entry.config(state="normal", fg=TEXT_COLOR)
-            else:
-                entry.config(state="disabled", fg=SECONDARY_TEXT)
-        option_var.trace_add("write", on_option_change)
-        def do_update():
-            # Here you would trigger the real update
-            # Note: Firmware update would reload firmware info, which would update build_date/build_time
-            popup.destroy()
-        tk.Button(btn_frame, text="Update", command=do_update, bg=SUCCESS, fg=TEXT_COLOR).pack(side="left", expand=True, fill="x", padx=(0,5))
-        tk.Button(btn_frame, text="Cancel", command=popup.destroy, bg=DARKER_BG, fg=TEXT_COLOR).pack(side="left", expand=True, fill="x", padx=(5,0))
-        entry.focus_set()
-        
+        if self.remote_enabled:
+            messagebox.showwarning("Firmware Update", "Disable the remote control mode first.")
+            return
+        FirmwareUpdateDialog(self, self.device_client)
+
     def update_uptime(self, uptime):
         """Update uptime from milliseconds."""
         if uptime is None:
@@ -163,6 +212,8 @@ class QuickStatusPanel(tk.Frame):
         if not status_data:
             return
         
+        self.last_status = status_data
+
         # System Health
         uptime = status_data.get_uptime()
         if uptime is not None:
@@ -198,52 +249,18 @@ class QuickStatusPanel(tk.Frame):
             self.test_button.config(text="ON" if test_btn else "OFF",
                                    fg=SUCCESS if test_btn else ERROR)
         
-        remote = status_data.get_remote_control_status()
-        if remote is not None:
-            self.remote_mode.config(text="ON" if remote else "OFF",
-                                   fg=SUCCESS if remote else ERROR)
-            self.remote_enabled = remote
-            # Update button text
-            if hasattr(self, 'remote_btn'):
-                if remote:
-                    self.remote_btn.config(text="Disable Remote Control Mode", bg=ACCENT)
-                else:
-                    self.remote_btn.config(text="Enable Remote Control Mode", bg=DARKER_BG)
-        
         # Update hardware status canvas if available
         if self.status_panel:
             self._update_hardware_status(status_data)
     
-    def loadFirmwareInfo(self):
-        """Load firmware info from device."""
-        if not self.device_client:
-            return
-        
-        def callback(firmware_info):
-            if firmware_info:
-                # Map protocol fields directly to UI fields
-                self.app_version.config(text=firmware_info.get_app_version() or "N/A")
-                self.hardware_version.config(text=firmware_info.get_hardware_version() or "N/A")
-                self.serial_number.config(text=firmware_info.get_serial_number() or "N/A")
-                self.build_date.config(text=firmware_info.get_build_date() or "N/A")
-                self.build_time.config(text=firmware_info.get_build_time() or "N/A")
-                self.git_commit.config(text=firmware_info.get_git_commit() or "N/A")
-                print("Firmware info loaded:", firmware_info)
-        
-        self.device_client.command(requests.FirmwareInfoRequest(), callback)
-    
-    def loadStatusData(self):
-        """Load status data from device."""
-        if not self.device_client:
-            return
-        
-        def callback(status_data):
-            if status_data:
-                self.updateStatusData(status_data)
-                print("Status data loaded:", status_data)
-        
-        self.device_client.command(requests.StatusDataRequest(), callback)
-    
+    def updateFirmwareInfo(self, firmware_info):
+        self.app_version.config(text=firmware_info.get_app_version() or "N/A")
+        self.hardware_version.config(text=firmware_info.get_hardware_version() or "N/A")
+        self.serial_number.config(text=firmware_info.get_serial_number() or "N/A")
+        self.build_date.config(text=firmware_info.get_build_date() or "N/A")
+        self.build_time.config(text=firmware_info.get_build_time() or "N/A")
+        self.git_commit.config(text=firmware_info.get_git_commit() or "N/A")
+
     def _update_hardware_status(self, status_data):
         """Update hardware status canvas indicators based on StatusData."""
         if not self.status_panel:

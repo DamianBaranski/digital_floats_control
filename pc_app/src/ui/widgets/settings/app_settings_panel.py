@@ -1,10 +1,8 @@
 import tkinter as tk
 from tkinter import ttk, colorchooser, messagebox
 import json
-from ui.widgets.settings.user_settings_panel import UserSettingsPanel
-from src.core.datatypes.channel_settings import ChannelSettings
+from core.datatypes.channel_settings import ChannelSettings
 from ui.widgets.settings.channel_settings_table_panel import ChannelSettingsTablePanel
-from ui.widgets.settings.auto_detect import AutoDetect
 from core.protocol import requests
 from ui.theme import DARK_BG, DARKER_BG, BORDER_COLOR, TEXT_COLOR, SECONDARY_TEXT, SUCCESS, FONT, HEADER_FONT, SECTION_FONT
 
@@ -49,6 +47,11 @@ class UserSettingField(tk.Frame):
             return self.color_display.cget("bg")
 
 class AppSettingsPanel(tk.Frame):
+    INVERSE_SETTINGS = (('inverse_motor', 'Inverse motor'),
+                        ('inverse_up_limit_switch', 'Inverse up switch'),
+                        ('inverse_down_limit_switch', 'Inverse down switch'),
+                        ('inverse_limit_switch', 'Swap limit switches'))
+
     def __init__(self, parent, device_client=None):
         super().__init__(parent, bg=DARK_BG)
         self.device_client = device_client
@@ -101,6 +104,9 @@ class AppSettingsPanel(tk.Frame):
         button_frame = tk.Frame(button_container, bg=DARK_BG)
         button_frame.pack(side="right")
 
+        self.status_label = tk.Label(button_container, text="", bg=DARK_BG, fg=TEXT_COLOR, font=FONT)
+        self.status_label.pack(side="left")
+
         self.load_button = tk.Button(button_frame, text="Load", command=self.loadChannelSettings,
                                    bg=DARKER_BG, fg=TEXT_COLOR, font=FONT,
                                    activebackground=BORDER_COLOR, activeforeground=TEXT_COLOR)
@@ -110,11 +116,6 @@ class AppSettingsPanel(tk.Frame):
                                    bg=DARKER_BG, fg=TEXT_COLOR, font=FONT,
                                    activebackground=BORDER_COLOR, activeforeground=TEXT_COLOR)
         self.save_button.pack(side="right", padx=2)
-
-        self.auto_detect_button = tk.Button(button_frame, text="Auto Detect", command=self.autoDetect,
-                                          bg=DARKER_BG, fg=TEXT_COLOR, font=FONT,
-                                          activebackground=BORDER_COLOR, activeforeground=TEXT_COLOR)
-        self.auto_detect_button.pack(side="right", padx=2)
 
         self.help_button = tk.Button(button_frame, text="Help", command=self.channelHelp,
                                    bg=DARKER_BG, fg=TEXT_COLOR, font=FONT,
@@ -184,6 +185,12 @@ class AppSettingsPanel(tk.Frame):
             timeout_label.pack(fill=tk.X, padx=5, pady=1)
             self.channel_labels[(ch, 'timeout')] = timeout_label
             
+            for key, name in self.INVERSE_SETTINGS:
+                label = tk.Label(settings_frame, text=f"{name}: N/A",
+                                 bg=DARK_BG, fg=SECONDARY_TEXT, font=FONT, anchor='w')
+                label.pack(fill=tk.X, padx=5, pady=1)
+                self.channel_labels[(ch, key)] = label
+
             # Current limits (summary)
             current_label = tk.Label(settings_frame, text="Current: N/A",
                                    bg=DARK_BG, fg=SECONDARY_TEXT, font=FONT, anchor='w')
@@ -215,6 +222,7 @@ class AppSettingsPanel(tk.Frame):
         """Callback when channel settings are updated via edit dialog."""
         self.channel_settings_table.setData(channel_idx, settings)
         self.updateChannelDisplay(channel_idx)
+        self.status_label.config(text="Changes are not saved in the device yet", fg="#ffaa00")
     
     def updateChannelDisplay(self, channel_idx):
         """Update the display for a specific channel."""
@@ -247,19 +255,19 @@ class AppSettingsPanel(tk.Frame):
                 timeout = settings.getTimeout()
                 timeout_label.config(text=f"Timeout: {timeout}s", fg=TEXT_COLOR)
             
+            for key, name in self.INVERSE_SETTINGS:
+                value = settings.get(key)
+                self.channel_labels[(channel_idx, key)].config(text=f"{name}: {'✓' if value else '✗'}",
+                                                              fg=SUCCESS if value else SECONDARY_TEXT)
+
             # Current limits (summary)
             current_label = self.channel_labels.get((channel_idx, 'current'))
             if current_label:
                 warn = settings.get('max_current_warning_limit')
                 err = settings.get('max_current_error_limit')
                 min_curr = settings.get('min_current_limit')
-                current_label.config(text=f"Current: W:{warn:.2f}A E:{err:.2f}A", 
+                current_label.config(text=f"Current: min {min_curr:.2f} / warning {warn:.2f} / error {err:.2f} A", 
                                    fg=TEXT_COLOR)
-
-    def autoDetect(self):
-        pass
-        #auto_detect = AutoDetect(self.app_protocol, self.channel_settings_table)
-        #auto_detect.start()
 
     def channelHelp(self):
         self.channel_settings_table.display_instructions()
@@ -268,16 +276,16 @@ class AppSettingsPanel(tk.Frame):
         if not self.device_client:
             return
             
-        status = [False] * 6
+        self.status_label.config(text="Loading...", fg=TEXT_COLOR)
         def callback(channel_settings, idx):
-            status[idx] = True
             self.loaded_channels.add(idx)
             self.channel_settings_table.addData(idx + 1)
             self.channel_settings_table.setData(idx, channel_settings)
             self.updateChannelDisplay(idx)
-            if all(status):
-                print("All channel settings loaded")
+            if len(self.loaded_channels) == 6:
+                self.status_label.config(text="Settings loaded from the device", fg=SUCCESS)
 
+        self.loaded_channels.clear()
         for i in range(6):
             self.device_client.command(requests.GetChannelSettingsRequest(i), lambda data, idx=i: callback(data, idx))
 
@@ -294,8 +302,17 @@ class AppSettingsPanel(tk.Frame):
             messagebox.showwarning("Channel Settings", "Load the settings from the device first.")
             return
 
-        for i in sorted(self.loaded_channels):
+        confirmed = set()
+        channels = sorted(self.loaded_channels)
+        self.status_label.config(text="Saving...", fg=TEXT_COLOR)
+
+        def callback(idx):
+            confirmed.add(idx)
+            if len(confirmed) == len(channels):
+                self.status_label.config(text="Settings saved in the device", fg=SUCCESS)
+
+        for i in channels:
             channel_settings = self.channel_settings_table.getData(i)
             channel_settings.setChannel(i)
             self.device_client.command(requests.UpdateChannelSettingsRequest(channel_settings),
-                                       lambda response, idx=i: print(f"Channel {idx} settings saved"))
+                                       lambda response, idx=i: callback(idx))

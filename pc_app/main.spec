@@ -1,11 +1,13 @@
 # -*- mode: python ; coding: utf-8 -*-
 
 
+import os
+
 a = Analysis(
     ['main.py'],
-    pathex=[],
+    pathex=[os.path.join(SPECPATH, 'src')],
     binaries=[],
-    datas=[],
+    datas=[('src/ui/widgets/status/resources', 'ui/widgets/status/resources')],
     hiddenimports=[],
     hookspath=[],
     hooksconfig={},
