@@ -105,6 +105,12 @@ class MonitoringPanel(tk.Frame):
         self.monitoring_data[data.get('channel')] = data
         self.updateDisplay()
 
+    def clear(self):
+        """Removes data of the disconnected device."""
+        self.monitoring_data.clear()
+        self.updateDisplay()
+        self.voltage_label.config(text="Voltage: N/A", fg=TEXT_COLOR)
+
     def updateStatusData(self, status_data):
         """Voltage is common for all channels."""
         voltage = status_data.get_power_voltage()

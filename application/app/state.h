@@ -36,6 +36,7 @@ struct State {
         uint32_t mUptime;
         uint16_t mPowerVoltage;
         uint16_t mMemoryUsage;
+        char mSerialNumber[17];  /**< 16 hexadecimal digits */
     } mSystem;
 
     struct ActionRequest {

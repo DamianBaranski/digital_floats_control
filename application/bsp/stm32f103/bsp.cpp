@@ -71,6 +71,13 @@ void Bsp::startWatchdog()
   feedWatchdog();
 }
 
+void Bsp::getUniqueId(uint32_t (&id)[3]) const
+{
+  id[0] = HAL_GetUIDw0();
+  id[1] = HAL_GetUIDw1();
+  id[2] = HAL_GetUIDw2();
+}
+
 void Bsp::feedWatchdog()
 {
   IWDG->KR = 0xAAAA;

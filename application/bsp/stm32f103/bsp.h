@@ -30,6 +30,9 @@ public:
     /// @brief Has to be called periodically, otherwise the watchdog resets the device.
     void feedWatchdog();
 
+    /// @brief Reads the 96-bit unique identifier of the MCU.
+    void getUniqueId(uint32_t (&id)[3]) const;
+
     /// @brief Unique pointer to an I2C master interface.
     ///
     /// This pointer is used to manage the I2C bus.

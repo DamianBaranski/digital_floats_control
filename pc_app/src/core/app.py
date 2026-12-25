@@ -1,4 +1,5 @@
 from core.protocol.device_client import DeviceClient
+from core.datatypes.error_status import ErrorStatus
 from core.led_model import LedAssignment, LedModel
 from core.movement_tracker import MovementTracker
 from core.protocol import requests
@@ -212,6 +213,11 @@ class DigitalFloatsApp(tk.Frame):
         else:
             # Release the resources also when the connection was lost
             self.device_client.disconnect()
+            # Responses which were not processed yet would show the old data again
+            with self._ui_queue.mutex:
+                self._ui_queue.queue.clear()
+            self.tabs["Monitoring"].clear()
+            self.tabs["Channel Error Status"].updateErrorStatus(ErrorStatus())
 
     def _poll(self):
         """Reads all data periodically and checks the connection."""

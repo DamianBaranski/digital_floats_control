@@ -101,6 +101,9 @@ private:
    */
   void loadSettings();
 
+  /** @brief Creates the serial number from the unique identifier of the MCU */
+  void readSerialNumber();
+
   /**
    * @brief Processes any pending state requests
    * 

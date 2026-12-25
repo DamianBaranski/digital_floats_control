@@ -83,6 +83,7 @@ Application::Application(Bsp &bsp) : mBsp(bsp), mLeds(*mBsp.leds),
     }
 
     // Initialize application state
+    readSerialNumber();
     loadSettings();
     setBrightness();
     mBsp.pwr_voltage->startConversion();
@@ -212,6 +213,14 @@ void Application::spin() {
         LOG << "  UART time: " << mState.mDebugData.uart_time << " ms\r\n";
         sleep(SysConst::kPollIntervalMs);
     }
+}
+
+void Application::readSerialNumber() {
+    // The whole identifier has 24 digits and doesn't fit in FirmwareInfo
+    uint32_t id[3];
+    mBsp.getUniqueId(id);
+    snprintf(mState.mSystem.mSerialNumber, sizeof(mState.mSystem.mSerialNumber), "%08lX%08lX",
+             static_cast<unsigned long>(static_cast<uint32_t>(id[0] + id[2])), static_cast<unsigned long>(id[1]));
 }
 
 void Application::loadSettings() {

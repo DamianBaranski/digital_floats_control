@@ -112,6 +112,7 @@ void Bsp::reset()
 }
 void Bsp::startWatchdog() {}
 void Bsp::feedWatchdog() {}
+void Bsp::getUniqueId(uint32_t (&id)[3]) const { id[0] = 0xFFFFFFFF; id[1] = 0x12AB; id[2] = 0x11; }
 void sleep(uint32_t time_ms) { gTimeUs += time_ms * 1000; }
 uint32_t getTime() { gTimeUs += 100; return gTimeUs / 1000; }
 
@@ -355,6 +356,12 @@ TEST_F(ApplicationTest, TestButtonShowsErrorCodeOfFirstChannel)
     }
     EXPECT_EQ(red, 5);
     EXPECT_EQ(yellow, 4);
+}
+
+TEST_F(ApplicationTest, SerialNumber)
+{
+    start();
+    EXPECT_STREQ(app->mState.mSystem.mSerialNumber, "00000010000012AB");
 }
 
 TEST_F(ApplicationTest, PowerVoltage)

@@ -28,16 +28,25 @@ UARTCommunication::UARTCommunication(State &state, IUart &uart)
     mProtocol.registerCmd('l', [this](const uint8_t &in, uint8_t &out, size_t &outlen) { return this->remoteControl(in, out, outlen); });
 }
 
+/// Copies a text to a fixed size field. The field is filled with zeros, but it isn't
+/// terminated when the text uses all characters (for example the git commit hash).
+template <size_t N>
+static void copyField(char (&field)[N], const char *text) {
+    size_t len = strlen(text);
+    memset(field, 0, N);
+    memcpy(field, text, len < N ? len : N);
+}
+
 bool UARTCommunication::sendFirmwareInfo(const uint8_t &in, uint8_t &out, size_t &outlen) {
     LOG << "Getting app version";
     FirmwareInfo &firmwareInfo = reinterpret_cast<FirmwareInfo&>(out);
-    strcpy(firmwareInfo.app_version, APP_VER);
-    strcpy(firmwareInfo.hardware_version, HARDWARE_VERSION);
-    strcpy(firmwareInfo.build_date, __DATE__);
-    strcpy(firmwareInfo.build_time, __TIME__);
-    strcpy(firmwareInfo.git_commit, GIT_COMMIT);
-    strcpy(firmwareInfo.app_version, APP_VER);
-    
+    copyField(firmwareInfo.app_version, APP_VER);
+    copyField(firmwareInfo.hardware_version, HARDWARE_VERSION);
+    copyField(firmwareInfo.serial_number, mState.mSystem.mSerialNumber);
+    copyField(firmwareInfo.build_date, __DATE__);
+    copyField(firmwareInfo.build_time, __TIME__);
+    copyField(firmwareInfo.git_commit, GIT_COMMIT);
+
     outlen = sizeof(firmwareInfo);
     return true;
 }

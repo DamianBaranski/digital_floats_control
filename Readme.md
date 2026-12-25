@@ -206,10 +206,10 @@ The data is packed using `struct.pack('<BBBBHHH')`:
 |--------|--------------------|---------|------|-------------|
 | 0–19   | `app_version`      | char[20]| 20   | Application version |
 | 20–39  | `hardware_version` | char[20]| 20   | Hardware version |
-| 40–59  | `serial_number`    | char[20]| 20   | Device serial number |
+| 40–59  | `serial_number`    | char[20]| 20   | Device serial number, 16 hex digits created from the unique ID of the MCU |
 | 60–79  | `build_date`       | char[20]| 20   | Firmware build date |
 | 80–99  | `build_time`       | char[20]| 20   | Firmware build time |
-| 100–139| `git_commit`       | char[40]| 40   | Git commit hash |
+| 100–139| `git_commit`       | char[40]| 40   | Git commit hash. Builds with uncommitted changes have a shortened hash with `-dirty` and `+` at the end of `app_version` |
 
  Provides **firmware and build metadata**.
 
@@ -232,7 +232,7 @@ The data is packed using `struct.pack('<BBBBHHH')`:
 | Offset | Field           | Type   | Size | Description |
 |--------|-----------------|--------|------|-------------|
 | 0–1    | `power_voltage` | int16  | 2    | Power supply voltage (0.1 V units) |
-| 2–3    | `memory_usage`  | int16  | 2    | Memory usage (KB) |
+| 2–3    | `memory_usage`  | int16  | 2    | Not measured, always 0 |
 | 4–7    | `uptime`        | uint32 | 4    | System uptime (seconds) |
 | 8      | `switches`      | uint8  | 1    | Bit 0 = landing gear, Bit 1 = rudder, Bit 2 = test button, Bit 3 = Remote control status |
 

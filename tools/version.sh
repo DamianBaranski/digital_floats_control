@@ -5,6 +5,13 @@ HASH=`git rev-parse --short HEAD`
 GIT_COMMIT=`git rev-parse HEAD`
 TAG="1.0_"
 APP_VERSION="$TAG$HASH"
+
+# Mark builds which contain changes not stored in the commit. Only the firmware is checked.
+if [ -n "$(git -C .. status --porcelain --untracked-files=no -- application bootloader common tools CMakeLists.txt)" ]; then
+    APP_VERSION="$APP_VERSION+"
+    GIT_COMMIT="${GIT_COMMIT:0:33}-dirty"  # The field has 40 characters
+fi
+
 HARDWARE_VERSION="6CHv1.0"
 cd $SCRIPT_DIR
 

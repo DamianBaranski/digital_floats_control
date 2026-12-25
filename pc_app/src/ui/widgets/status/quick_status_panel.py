@@ -38,10 +38,9 @@ class QuickStatusPanel(tk.Frame):
         sysinfo_frame.pack(fill="x", padx=10, pady=(10, 0))
 
         # Section: System Health
-        health_frame = self.section_frame("System Health", "Shows the current health status from device protocol including uptime, power voltage, and memory usage.")
+        health_frame = self.section_frame("System Health", "Shows the current health status from device protocol including uptime and power voltage.")
         self.uptime = self.info_row(health_frame, "System Uptime:", "N/A", col=2, pady=6)
         self.power_voltage = self.info_row(health_frame, "Power Voltage:", "N/A", fg=SUCCESS, col=2, pady=6)
-        self.mem_label, self.mem_bar = self.health_row_3col(health_frame, "Memory Usage:", 0, "N/A", color=SUCCESS, pady=6)
         health_frame.pack(fill="x", padx=10, pady=(15, 0))
 
         # Section: Operation Status
@@ -94,19 +93,6 @@ class QuickStatusPanel(tk.Frame):
         label2.grid(row=row, column=col, sticky="e", padx=5, pady=pady)
         return label2
 
-    def health_row_3col(self, parent, label, percent, text, color=SUCCESS, pady=2):
-        row = parent.grid_size()[1]
-        tk.Label(parent, text=label, bg=DARK_BG, fg=SECONDARY_TEXT, font=FONT).grid(row=row, column=0, sticky="w", pady=pady)
-        bar = ttk.Progressbar(parent, value=percent, maximum=100, length=90)
-        bar.grid(row=row, column=1, sticky="", padx=(0, 5), pady=pady)
-        bar_style = ttk.Style()
-        bar_style.theme_use('default')
-        bar_style.configure(f"{label}_bar.Horizontal.TProgressbar", troughcolor=DARKER_BG, background=color, bordercolor=DARK_BG, lightcolor=color, darkcolor=color)
-        bar.configure(style=f"{label}_bar.Horizontal.TProgressbar")
-        label2 = tk.Label(parent, text=text, bg=DARK_BG, fg=color, font=("Segoe UI", 10, "bold"))
-        label2.grid(row=row, column=2, sticky="e", padx=5, pady=pady)
-        return label2, bar
-
     def create_remote_controls(self, parent):
         """Switches used instead of the real ones in the remote control mode."""
         self.remote_gear = tk.BooleanVar()    # The same meaning as in StatusData: True = DOWN
@@ -134,9 +120,18 @@ class QuickStatusPanel(tk.Frame):
         if not connected:
             self.stop_remote_mode()
             self.last_status = None
+            self.clear()
         state = "normal" if connected else "disabled"
         for button in (self.reset_btn, self.remote_btn, self.fw_update_btn):
             button.config(state=state)
+
+    def clear(self):
+        """Removes data of the disconnected device."""
+        for label in (self.app_version, self.hardware_version, self.serial_number, self.build_date,
+                      self.build_time, self.git_commit):
+            label.config(text="N/A")
+        for label in (self.uptime, self.power_voltage, self.ldg_gear_switch, self.rudder_switch, self.test_button):
+            label.config(text="N/A", fg=TEXT_COLOR)
 
     def reset_device(self):
         if messagebox.askokcancel("System Reset", "Reset the device? All motors stop and then follow the switches again."):
@@ -222,16 +217,6 @@ class QuickStatusPanel(tk.Frame):
         power_voltage = status_data.get_power_voltage()
         if power_voltage is not None:
             self.power_voltage.config(text=f"{power_voltage:.1f} V", fg=SUCCESS if power_voltage >= 10.0 else ERROR)
-        
-        memory_usage = status_data.get_memory_usage()
-        if memory_usage is not None:
-            # Assuming max memory is around 8192 KB for display purposes
-            max_memory = 8192
-            mem_percent = min(100, int((memory_usage / max_memory) * 100)) if max_memory > 0 else 0
-            mem_text = f"{memory_usage} KB ({mem_percent}%)"
-            color = SUCCESS if mem_percent < 80 else ERROR
-            self.mem_label.config(text=mem_text, fg=color)
-            self.mem_bar.config(value=mem_percent)
         
         # Operation Status - Switches
         ldg_gear = status_data.get_ldg_gear_switch()
